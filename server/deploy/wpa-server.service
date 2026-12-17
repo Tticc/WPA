@@ -1,0 +1,16 @@
+[Unit]
+Description=WPA (Wenc's Personal Agent) Server (Tailscale Only)
+After=network-online.target tailscaled.service
+Wants=tailscaled.service
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/wpa
+ExecStart=/usr/bin/python3 /opt/wpa/wpa_server.py --host 100.73.31.5 --port 8090 --db /opt/wpa/wpa.db --vocab-db /opt/wpa/vocab.db --script /opt/wpa/wpa-reader.user.js
+Restart=on-failure
+RestartSec=3
+MemoryHigh=150M
+MemoryMax=200M
+
+[Install]
+WantedBy=multi-user.target

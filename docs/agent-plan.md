@@ -1,0 +1,148 @@
+# WPA 端侧个人 Agent（独立模块规划）
+
+本文档记录 **WPA (Wenc's Personal Agent)** iOS 客户端 **Agent 模块** 的架构设计、模块边界、系统提示词规范与分阶段演进路线。设计灵感借鉴 [`ryzqi/learn-agent`](https://github.com/ryzqi/learn-agent/tree/master) 的 Harness 工程实践，并结合 iOS 端侧环境与海盐青柠视觉体系做了原生裁剪。
+
+---
+
+## 一、核心原则与模块独立性
+
+1. **严格模块独立**：`ios/WPA/Agent/` 与 [AgentView.swift](../ios/WPA/Views/AgentView.swift) 构成完全自包含的子模块。
+   - **零业务依赖**：不引用、不依赖 `ReaderSettings`、`LocalStore`、`APIClient`、`LocalDictionary`、`NotificationManager`、`SpeechManager`、`DebugLogStore`、`SettingsView` 或 `ContentView` 的内部实现。
+   - **仅依赖基础层**：使用系统框架（`SwiftUI`、`Foundation`、`Security`、`UIKit`）、系统库 `libxml2` 以及公共视觉规范 [AppTheme.swift](../ios/WPA/Models/AppTheme.swift)。
+2. **独立存储与凭证**：
+   - API Key 使用 iOS `Security` Keychain 加密存储（服务名 `com.tticc.wpa.agent`），不写入 `UserDefaults`、会话 JSON 或日志。
+   - 非敏感配置存储在独立的 `UserDefaults` Key（`wpa_agent_config_v1`）。
+   - 会话历史存储在沙盒独立目录 `Application Support/WPA/agent/sessions/`（`index.json` + `<uuid>.json`）。
+3. **按需注册工具**：
+   - 默认关闭联网工具。没有可用工具时，发往模型的请求自动省略 `tools` 字段。
+   - 底层完整保留 Tool Registry、四态权限审批、Hook 管道、动态系统提示词、上下文预算裁剪及多步循环机制，未来接入任何工具只需实现 `AgentTool` 协议并调用 `register(...)` 即可。
+
+---
+
+## 二、与 `learn-agent` 教程的机制对照
+
+| 教程章节 | 核心机制 | WPA iOS 对应实现 | 当前状态 |
+| :--- | :--- | :--- | :--- |
+| Ch 1 | Agent Loop | `AgentRunner`：请求模型 → 解析 `tool_calls` → 执行工具 → 回传结果 → 直到结束或达到轮次上限 | 已实现完整循环骨架 |
+| Ch 2 | Tool Registry & Snapshot | `AgentTool` 协议、`AgentToolRegistry`、每轮不可变 `AgentToolRegistrySnapshot` | 已实现接口与快照，默认空集 |
+| Ch 3 | 四态权限策略 | `AgentPermissionPolicy`：`allow` / `ask` / `deny` / `sessionAllow`，搜索自动放行，网页读取逐次审批，写操作支持会话授权 | 已实现策略与 UI 审批卡 |
+| Ch 4 | Hook 生命周期解耦 | `AgentHookPipeline`：`beforeUserPrompt` / `beforeToolUse` / `afterToolUse` / `onRunStop` | 已实现管道与超长输出截断 Hook |
+| Ch 7 / 9 | Skill 与跨会话记忆 | `AgentPromptSectionProvider` 扩展槽位 | 预留 Provider 注册接口（Phase 2 接入） |
+| Ch 8 | 上下文压缩与预算控制 | `AgentContextCompactor`：按字符预算滑动保留近期完整回合（不拆散 tool_calls 配对），超限摘要归档 | 已实现基础预算裁剪与摘要 |
+| Ch 10 | 动态系统提示词 | `AgentPromptBuilder`：按优先级有序拼装各层提示词，空层自动跳过 | 已实现 4 层组装与实时预览 |
+| Ch 11 | API 韧性 | `AgentLLMClient`：SSE 流式解析、`reasoning_content` 提取、超时重置、429/5xx 退避重试、`Retry-After`、Fallback 模型、任务取消 | 已实现 |
+
+---
+
+## 三、系统提示词（System Prompt）规范
+
+系统提示词由 `AgentPromptBuilder` 按以下固定优先级顺序动态拼装：
+
+1. **基础人设与规则（Order 100 · 用户可在设置页修改或恢复默认）**
+2. **运行环境元信息（Order 200 · 可开关）**：自动注入当前本地日期、星期与时区。
+3. **工具使用与权限约束（Order 300 · 仅当注册表非空时注入）**：提示模型优先使用只读工具、尊重审批拒绝结果、不编造未执行的结果。
+4. **历史压缩摘要（Order 400 · 仅当发生上下文裁剪时注入）**：衔接早期对话上下文。
+5. **未来扩展槽位（Order 500+）**：预留给独立记忆（Memory）与按需技能索引（Skills）。
+
+### 默认基础系统提示词
+
+```text
+你是一个运行在 iOS 个人端侧的通用 AI 助手，要完全按照我的意愿行事。
+
+工作原则：
+1. 回答直接、准确、结构清晰；遇到不确定的事实或超出当前信息范围的问题时，如实说明，不要编造。
+2. 尊重用户的意图与隐私，不进行说教；复杂问题先给结论，再分点展开。
+3. 当需要执行外部操作或调用工具时，严格依据已提供的工具能力行事；若当前未挂载对应工具，直接说明限制并给出可行替代建议。
+```
+
+---
+
+## 四、代码目录与核心接口
+
+```text
+ios/WPA/
+├── Agent/
+│   ├── Models/
+│   │   ├── AgentJSONValue.swift          # Sendable 任意 JSON 值编解码
+│   │   ├── AgentConfig.swift             # Provider 预设、BaseURL、模型、参数与默认提示词
+│   │   ├── AgentMessage.swift            # 消息模型（含 reasoning、toolCalls、toolTraces、usage）
+│   │   ├── AgentMessageQueue.swift       # 待发送内容、发送范围与历史替换
+│   │   └── AgentSession.swift            # 会话摘要与完整会话持久化结构
+│   ├── Runtime/
+│   │   ├── AgentKeychainStore.swift      # Security Keychain 凭证存取
+│   │   ├── AgentTool.swift               # AgentTool 协议、Registry 与 Snapshot
+│   │   ├── AgentPermissionPolicy.swift   # 四态权限评估与审批挂起选项
+│   │   ├── AgentHookPipeline.swift       # 生命周期 Hook 管道与输出截断 Hook
+│   │   ├── AgentPromptBuilder.swift      # 动态系统提示词组装器
+│   │   ├── AgentContextCompactor.swift   # 上下文裁剪与摘要生成
+│   │   ├── AgentLLMClient.swift          # OpenAI Chat Completions 兼容客户端（SSE + 重试 + Fallback）
+│   │   └── AgentRunner.swift             # 核心循环状态机（@MainActor）
+│   ├── Storage/
+│   │   ├── AgentConfigStore.swift        # 配置与 Keychain 同步管理
+│   │   └── AgentSessionStore.swift       # 多会话原子写盘与索引管理
+│   └── Views/
+│       ├── AgentComposerBar.swift        # 输入、编辑与重新提问确认
+│       ├── AgentMessageQueueView.swift    # 待发送面板与单条、整批插入
+│       ├── AgentMessageBubble.swift      # 用户气泡、助手 Markdown 卡片、思考折叠、预留工具与审批卡
+│       ├── AgentSessionListView.swift    # 历史会话列表（切换、重命名、删除、新建）
+│       └── AgentSettingsView.swift       # Agent 独立配置页（4 套预设、连通测试、提示词编辑与预览）
+└── Views/
+    └── AgentView.swift                   # 主对话视图（未配置引导、欢迎空态、对话流、输入栏）
+```
+
+---
+
+## 五、UI 状态设计
+
+遵循 `AppTheme`（海盐青柠淡底 + 极简黑字）：
+- **未配置 Key 引导态**：未完成 Base URL / 模型 / API Key 配置且会话为空时，引导一键打开独立设置页。
+- **欢迎空态**：展示「端侧独立 Agent · 已就绪」淡柠黄徽章与 3 个快捷提问胶囊。
+- **对话主态**：用户深色/浅青右侧气泡 + 助手透亮白卡（支持推理过程折叠区、代码块复制、流式光标、重试与复制）；工具列表非空时自动展示工具执行轨迹与权限审批卡片。
+- **历史会话抽屉 & 独立设置 Sheet**：均通过导航栏进入，完全自包含。
+
+### 联网搜索与网页读取
+
+两个开关互相独立。模型根据工具描述、参数和系统提示词自行选择（`tool_choice: auto`），客户端验证请求并决定是否执行。
+
+| 任务 | 预期选择 |
+| --- | --- |
+| 查今天的深圳天气 | `web_search(query)` 通过 Tavily 找资料，摘要足够时直接回答 |
+| 总结用户给出的文章链接 | `web_fetch(url)` 直接读取指定页面 |
+| 查到公告后核对原文 | 先搜索，再按需读取搜索结果中的链接 |
+
+`web_fetch` 默认关闭，旧配置升级也保持关闭。参考 [OpenCode 的 WebFetch](https://github.com/anomalyco/opencode/blob/dev/packages/core/src/tool/plugin/webfetch.ts)，使用一次 HTTP(S) GET，支持 UTF-8 HTML、Markdown 和纯文本。系统 libxml2 提取静态文本，忽略脚本等节点。响应最多 2 MiB，返回前 10,000 个 Unicode 标量并标记截断。页面被拦截、重定向或无正文时报告失败，无浏览器或其他抓取服务兜底。
+
+- 每个网址单次授权。手机和目标站点直接通信，站点能看到访问者 IP。请勿提交带令牌或隐私参数的链接，网址会进入对话记录。HTTP 明文传输，优先使用 HTTPS。
+- 限制为标准端口、无身份凭据的域名网址。拒绝 IP 字面量，解析预检放行公网地址与常见代理 Fake-IP 网段（`198.18.0.0/15`），发现内网等非公开地址时终止。不跟随重定向，不携带 App 的 Cookie 或登录凭据。预检和系统建连的 DNS 解析相互独立，无法完全排除 DNS 重绑定。
+- 外部文字可能含有间接提示注入。同批工具按原有流程逐一处理并配对结果。下一次模型请求只负责回答，移除全部工具，程序拒绝额外调用。原文仅在本次生成中以工具结果提供给模型，历史保留读取状态、工具参数和模型回答。插入、停止或下次追问时不复用网页原文。
+- 上述限制不能保证模型判断正确。搜索摘要和模型回答也可能含误导内容，后续新提问恢复正常工具权限。
+
+### 编辑、排队和插入消息
+
+长按任意用户消息可在空闲时编辑。输入框保留原草稿，取消不改历史。提交后从该条用户消息起替换，移除原回答及关联工具记录，清空旧压缩摘要并按保留的历史重新计算。若还有后续用户提问，先确认截断。已执行的工具操作无法撤销。
+
+输入框有非空内容就显示发送箭头，生成中清空输入则显示红色停止键。待发送面板在输入框上方，可折叠，各条消息可独立修改或删除。队列随会话保存，不计入上下文和 Token。旧会话缺少队列字段时按空队列读取。
+
+| 操作 | 处理规则 |
+| --- | --- |
+| 普通发送 | 空闲时立即请求。运行中按输入顺序入队，整轮成功结束后将待发送内容用两个换行符拼成一条用户消息，只启动一次新回答 |
+| 单条插入 | 点击行内箭头只插入该项，剩余消息维持原顺序，等新回答完成再合并 |
+| 全部插入 | 只合并点击时选中的整批消息。等待工具期间新加入的内容留到下一批 |
+| 手动停止、请求失败或达到循环上限 | 保留未发送项，取消自动发送，用户可主动发送单条或全部 |
+| 切换会话、重启或编辑历史 | 待发送项留在原会话，恢复后不自动提交 |
+
+编辑待发送项时若本轮回答结束，保留整批供用户主动发送。已暂停的条目不会随新问题自动发出，运行中用暂停图标标记。
+
+沿用 [learn-agent](https://github.com/ryzqi/learn-agent/tree/master) 的统一循环与取消机制。插入时可取消正在生成的模型请求，保留部分正文，丢弃未完成的工具参数。已进入执行阶段的整批工具必须完成审批和执行，每个调用都有对应结果后才可追加用户消息。手动停止时未执行的调用记录取消结果。同一会话的消息由 Runner 串行调度。
+
+切换会话时同步解除旧任务对界面与队列的控制，新会话可直接发送。每次运行都有独立 ID，即使快速切回原会话，旧回调也不能修改新任务的流式内容、审批、队列或后台保活状态。
+
+验收示例：A 调用两个工具时排队 B、C、D，修改 B 后点击 C 的箭头。应先看到两个工具结果，再出现 C。C 回答完成后仅出现一个包含新版 B 和 D 的气泡。若在工具执行时按停止，B、C、D 都应留在面板，切换会话或重启后仍需主动发送。
+
+---
+
+## 六、分阶段演进路线
+
+- **Phase 1（当前阶段）**：独立纯净对话底座 + 完整 Harness 预留接口 + 海盐青柠对话 UI + Keychain/会话持久化。
+- **Phase 2（后续扩展）**：在 `Agent/` 内新增独立 `AgentMemoryStore` 与 `AgentSkillStore`，以 `AgentPromptSectionProvider` 和内部 `AgentTool` 形式接入，仍不耦合其他业务 Tab。
+- **Phase 3（按需扩展）**：按需编写独立工具桥接层（如远程 HTTP/SSE 工具或受控的跨模块只读能力），通过 `AgentToolRegistry.register(_:)` 挂载。

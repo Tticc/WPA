@@ -1,0 +1,590 @@
+import Foundation
+import UIKit
+
+enum AgentLLMError: LocalizedError {
+    case missingAPIKey
+    case missingModel
+    case invalidBaseURL(String)
+    case httpError(Int, String)
+    case emptyResponse
+    case malformedResponse(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .missingAPIKey:
+            return "请先配置 API Key"
+        case .missingModel:
+            return "请先配置模型名称"
+        case .invalidBaseURL(let msg):
+            return msg
+        case .httpError(let code, let msg):
+            return msg.isEmpty ? "模型服务返回错误 (HTTP \(code))" : "模型服务错误 (HTTP \(code))：\(msg)"
+        case .emptyResponse:
+            return "模型未返回任何内容"
+        case .malformedResponse(let msg):
+            return "响应格式解析失败：\(msg)"
+        }
+    }
+}
+
+struct AgentLLMStreamDelta: Sendable {
+    var contentDelta: String = ""
+    var reasoningDelta: String = ""
+}
+
+struct AgentLLMCompletionResult: Sendable {
+    let content: String
+    let reasoning: String
+    let toolCalls: [AgentToolCall]
+    let modelUsed: String
+    let usage: AgentTokenUsage?
+}
+
+/// 参考 learn-agent Ch11：OpenAI Chat Completions 兼容客户端（SSE 流式 + 非流式 + 重试 + Fallback + 任务取消）。
+final class AgentLLMClient: @unchecked Sendable {
+    private let session: URLSession
+    private var foregroundObserver: NSObjectProtocol?
+    private let activeLock = NSLock()
+    private var activeRequestsCount: Int = 0
+
+    init() {
+        let cfg = URLSessionConfiguration.default
+        cfg.timeoutIntervalForRequest = 60
+        cfg.timeoutIntervalForResource = 300
+        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        self.session = URLSession(configuration: cfg)
+
+        self.foregroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.willEnterForegroundNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self, !self.hasActiveRequests() else { return }
+            let session = self.session
+            Task {
+                await session.reset()
+            }
+        }
+    }
+
+    private func beginActiveRequest() {
+        activeLock.lock()
+        activeRequestsCount += 1
+        activeLock.unlock()
+    }
+
+    private func endActiveRequest() {
+        activeLock.lock()
+        activeRequestsCount = max(0, activeRequestsCount - 1)
+        activeLock.unlock()
+    }
+
+    private func hasActiveRequests() -> Bool {
+        activeLock.lock()
+        let count = activeRequestsCount
+        activeLock.unlock()
+        return count > 0
+    }
+
+    deinit {
+        if let foregroundObserver {
+            NotificationCenter.default.removeObserver(foregroundObserver)
+        }
+        session.invalidateAndCancel()
+    }
+
+    func testConnection(config: AgentConfig, apiKey: String) async throws -> (model: String, latencyMs: Int) {
+        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedKey.isEmpty else { throw AgentLLMError.missingAPIKey }
+        let model = config.trimmedModel
+        guard !model.isEmpty else { throw AgentLLMError.missingModel }
+        let endpoint = try resolveEndpoint(config: config)
+
+        let body: [String: Any] = [
+            "model": model,
+            "messages": [
+                ["role": "user", "content": "Reply with OK."]
+            ],
+            "max_tokens": 8,
+            "stream": false
+        ]
+
+        let req = try buildRequest(url: endpoint, apiKey: trimmedKey, body: body, timeout: 20)
+        let start = Date()
+        let (data, resp) = try await session.data(for: req)
+        let latencyMs = max(1, Int(Date().timeIntervalSince(start) * 1000))
+
+        guard let http = resp as? HTTPURLResponse else {
+            throw AgentLLMError.malformedResponse("无效的 HTTP 响应")
+        }
+        guard (200...299).contains(http.statusCode) else {
+            throw AgentLLMError.httpError(http.statusCode, Self.extractErrorMessage(from: data))
+        }
+        let parsed = try parseNonStreamingResponse(data: data, requestedModel: model)
+        return (parsed.modelUsed, latencyMs)
+    }
+
+    func complete(
+        messages: [AgentMessage],
+        systemPrompt: String,
+        config: AgentConfig,
+        apiKey: String,
+        toolsSnapshot: AgentToolRegistrySnapshot,
+        onDelta: @MainActor @Sendable (AgentLLMStreamDelta) -> Void
+    ) async throws -> AgentLLMCompletionResult {
+        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedKey.isEmpty else { throw AgentLLMError.missingAPIKey }
+        let primaryModel = config.trimmedModel
+        guard !primaryModel.isEmpty else { throw AgentLLMError.missingModel }
+
+        let endpoint = try resolveEndpoint(config: config)
+
+        beginActiveRequest()
+        defer { endActiveRequest() }
+
+        var candidateModels = [primaryModel]
+        let fallback = config.trimmedFallbackModel
+        if !fallback.isEmpty && fallback != primaryModel {
+            candidateModels.append(fallback)
+        }
+
+        var lastError: Error?
+        for (modelIdx, modelName) in candidateModels.enumerated() {
+            let maxAttempts = 3
+            for attempt in 1...maxAttempts {
+                try Task.checkCancellation()
+
+                do {
+                    let payload = buildChatPayload(
+                        model: modelName,
+                        messages: messages,
+                        systemPrompt: systemPrompt,
+                        config: config,
+                        toolsSnapshot: toolsSnapshot
+                    )
+                    let req = try buildRequest(url: endpoint, apiKey: trimmedKey, body: payload, timeout: 60)
+
+                    if config.streamEnabled {
+                        return try await performStreamingRequest(
+                            req: req,
+                            requestedModel: modelName,
+                            onDelta: { delta in
+                                await onDelta(delta)
+                            }
+                        )
+                    } else {
+                        let (data, resp) = try await session.data(for: req)
+                        guard let http = resp as? HTTPURLResponse else {
+                            throw AgentLLMError.malformedResponse("无效的 HTTP 响应")
+                        }
+                        guard (200...299).contains(http.statusCode) else {
+                            let msg = Self.extractErrorMessage(from: data)
+                            let retryAfter = Self.parseRetryAfter(from: http)
+                            if attempt < maxAttempts && Self.isRetryableStatus(http.statusCode) {
+                                lastError = AgentLLMError.httpError(http.statusCode, msg)
+                                let delay = retryAfter ?? Self.backoffSeconds(attempt: attempt)
+                                try await Task.sleep(for: .seconds(delay))
+                                continue
+                            }
+                            throw AgentLLMError.httpError(http.statusCode, msg)
+                        }
+                        let result = try parseNonStreamingResponse(data: data, requestedModel: modelName)
+                        if !result.reasoning.isEmpty || !result.content.isEmpty {
+                            await onDelta(AgentLLMStreamDelta(
+                                contentDelta: result.content,
+                                reasoningDelta: result.reasoning
+                            ))
+                        }
+                        return result
+                    }
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch let streamFailure as StreamMidFlightError {
+                    if Self.isCancellationURLError(streamFailure.underlying) {
+                        throw CancellationError()
+                    }
+                    throw streamFailure.underlying
+                } catch {
+                    if Self.isCancellationURLError(error) {
+                        throw CancellationError()
+                    }
+                    lastError = error
+                    if attempt < maxAttempts && Self.isRetryableError(error) {
+                        let delay = Self.retryDelay(for: error, attempt: attempt)
+                        try await Task.sleep(for: .seconds(delay))
+                        continue
+                    }
+                    // 当前模型重试耗尽，若有备用模型且当前仍是主模型则切换
+                    if modelIdx < candidateModels.count - 1 {
+                        break
+                    }
+                    throw error
+                }
+            }
+        }
+
+        throw lastError ?? AgentLLMError.emptyResponse
+    }
+
+    // MARK: - 请求构造
+
+    private func resolveEndpoint(config: AgentConfig) throws -> URL {
+        do {
+            return try config.resolvedChatCompletionsURL()
+        } catch {
+            throw AgentLLMError.invalidBaseURL(error.localizedDescription)
+        }
+    }
+
+    private func buildRequest(url: URL, apiKey: String, body: [String: Any], timeout: TimeInterval) throws -> URLRequest {
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = timeout
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return req
+    }
+
+    private func buildChatPayload(
+        model: String,
+        messages: [AgentMessage],
+        systemPrompt: String,
+        config: AgentConfig,
+        toolsSnapshot: AgentToolRegistrySnapshot
+    ) -> [String: Any] {
+        var wireMessages: [[String: Any]] = []
+
+        let trimmedSystem = systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedSystem.isEmpty {
+            wireMessages.append([
+                "role": "system",
+                "content": trimmedSystem
+            ])
+        }
+
+        for msg in messages {
+            switch msg.role {
+            case .system:
+                wireMessages.append(["role": "system", "content": msg.content])
+            case .user:
+                wireMessages.append(["role": "user", "content": msg.content])
+            case .assistant:
+                if !msg.toolCalls.isEmpty {
+                    let callsPayload: [[String: Any]] = msg.toolCalls.map { tc in
+                        [
+                            "id": tc.id,
+                            "type": "function",
+                            "function": [
+                                "name": tc.name,
+                                "arguments": tc.arguments
+                            ]
+                        ]
+                    }
+                    wireMessages.append([
+                        "role": "assistant",
+                        "content": msg.content,
+                        "tool_calls": callsPayload
+                    ])
+                } else {
+                    wireMessages.append(["role": "assistant", "content": msg.content])
+                }
+            case .tool:
+                wireMessages.append([
+                    "role": "tool",
+                    "tool_call_id": msg.toolCallId ?? "",
+                    "content": msg.content
+                ])
+            }
+        }
+
+        var payload: [String: Any] = [
+            "model": model,
+            "messages": wireMessages,
+            "temperature": config.temperature,
+            "stream": config.streamEnabled
+        ]
+
+        if !toolsSnapshot.isEmpty {
+            payload["tools"] = toolsSnapshot.openAIToolsPayload()
+            payload["tool_choice"] = "auto"
+        }
+
+        return payload
+    }
+
+    // MARK: - SSE 流式与非流式解析
+
+    private struct PartialToolCall {
+        var id: String = ""
+        var name: String = ""
+        var arguments: String = ""
+    }
+
+    private struct StreamMidFlightError: Error {
+        let underlying: Error
+    }
+
+    private func performStreamingRequest(
+        req: URLRequest,
+        requestedModel: String,
+        onDelta: (AgentLLMStreamDelta) async -> Void
+    ) async throws -> AgentLLMCompletionResult {
+        let (bytes, resp) = try await session.bytes(for: req)
+        guard let http = resp as? HTTPURLResponse else {
+            throw AgentLLMError.malformedResponse("无效的 HTTP 响应")
+        }
+
+        if !(200...299).contains(http.statusCode) {
+            var errorBytes = Data()
+            for try await byte in bytes {
+                errorBytes.append(byte)
+                if errorBytes.count >= 8192 { break }
+            }
+            let msg = Self.extractErrorMessage(from: errorBytes)
+            let retryAfter = Self.parseRetryAfter(from: http)
+            throw RetryableHTTPError(statusCode: http.statusCode, message: msg, retryAfter: retryAfter)
+        }
+
+        var fullContent = ""
+        var fullReasoning = ""
+        var modelUsed = requestedModel
+        var usage: AgentTokenUsage?
+        var toolCallsByIndex: [Int: PartialToolCall] = [:]
+        var lastToolIndex = 0
+        var emittedAnyDelta = false
+
+        do {
+            for try await line in bytes.lines {
+                try Task.checkCancellation()
+                guard line.hasPrefix("data:") else { continue }
+                let rawPayload = String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces)
+                if rawPayload.isEmpty { continue }
+                if rawPayload == "[DONE]" { break }
+
+                guard let data = rawPayload.data(using: .utf8),
+                      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                    continue
+                }
+
+                if let errObj = json["error"] as? [String: Any] {
+                    let errMsg = (errObj["message"] as? String) ?? "流式响应返回错误"
+                    throw AgentLLMError.httpError(200, errMsg)
+                }
+
+                if let m = json["model"] as? String, !m.isEmpty {
+                    modelUsed = m
+                }
+                if let usageObj = json["usage"] as? [String: Any] {
+                    usage = Self.parseUsage(usageObj)
+                }
+
+                guard let choices = json["choices"] as? [[String: Any]],
+                      let first = choices.first,
+                      let delta = first["delta"] as? [String: Any] else {
+                    continue
+                }
+
+                let contentDelta = delta["content"] as? String ?? ""
+                let reasoningDelta = (delta["reasoning_content"] as? String)
+                    ?? (delta["reasoning"] as? String)
+                    ?? ""
+
+                if !contentDelta.isEmpty {
+                    fullContent += contentDelta
+                }
+                if !reasoningDelta.isEmpty {
+                    fullReasoning += reasoningDelta
+                }
+                if !contentDelta.isEmpty || !reasoningDelta.isEmpty {
+                    emittedAnyDelta = true
+                    await onDelta(AgentLLMStreamDelta(
+                        contentDelta: contentDelta,
+                        reasoningDelta: reasoningDelta
+                    ))
+                }
+
+                if let deltaTools = delta["tool_calls"] as? [[String: Any]] {
+                    for item in deltaTools {
+                        let itemId = item["id"] as? String ?? ""
+                        let idx: Int
+                        if let explicitIndex = item["index"] as? Int {
+                            idx = explicitIndex
+                        } else if !itemId.isEmpty {
+                            idx = toolCallsByIndex.isEmpty ? 0 : (lastToolIndex + 1)
+                        } else {
+                            idx = lastToolIndex
+                        }
+                        lastToolIndex = idx
+
+                        var current = toolCallsByIndex[idx] ?? PartialToolCall()
+                        if !itemId.isEmpty {
+                            current.id = itemId
+                        }
+                        if let fn = item["function"] as? [String: Any] {
+                            if let namePart = fn["name"] as? String {
+                                current.name += namePart
+                            }
+                            if let argPart = fn["arguments"] as? String {
+                                current.arguments += argPart
+                            }
+                        }
+                        toolCallsByIndex[idx] = current
+                    }
+                }
+            }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            if emittedAnyDelta {
+                throw StreamMidFlightError(underlying: error)
+            }
+            throw error
+        }
+
+        let assembledTools = toolCallsByIndex.keys.sorted().compactMap { key -> AgentToolCall? in
+            guard let item = toolCallsByIndex[key], !item.name.isEmpty else { return nil }
+            let callId = item.id.isEmpty ? UUID().uuidString : item.id
+            return AgentToolCall(id: callId, name: item.name, arguments: item.arguments)
+        }
+
+        if fullContent.isEmpty && fullReasoning.isEmpty && assembledTools.isEmpty {
+            throw AgentLLMError.emptyResponse
+        }
+
+        return AgentLLMCompletionResult(
+            content: fullContent,
+            reasoning: fullReasoning,
+            toolCalls: assembledTools,
+            modelUsed: modelUsed,
+            usage: usage
+        )
+    }
+
+    private func parseNonStreamingResponse(data: Data, requestedModel: String) throws -> AgentLLMCompletionResult {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw AgentLLMError.malformedResponse("响应不是有效 JSON")
+        }
+        if let errObj = root["error"] as? [String: Any] {
+            let errMsg = (errObj["message"] as? String) ?? "接口返回错误"
+            throw AgentLLMError.httpError(200, errMsg)
+        }
+        guard let choices = root["choices"] as? [[String: Any]],
+              let first = choices.first,
+              let message = first["message"] as? [String: Any] else {
+            throw AgentLLMError.malformedResponse("缺少 choices[0].message 字段")
+        }
+
+        let modelUsed = (root["model"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? requestedModel
+        let content = message["content"] as? String ?? ""
+        let reasoning = (message["reasoning_content"] as? String)
+            ?? (message["reasoning"] as? String)
+            ?? ""
+        let usage = (root["usage"] as? [String: Any]).flatMap(Self.parseUsage)
+
+        var toolCalls: [AgentToolCall] = []
+        if let rawCalls = message["tool_calls"] as? [[String: Any]] {
+            for item in rawCalls {
+                guard let fn = item["function"] as? [String: Any],
+                      let name = fn["name"] as? String, !name.isEmpty else {
+                    continue
+                }
+                let id = (item["id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? UUID().uuidString
+                let args = fn["arguments"] as? String ?? "{}"
+                toolCalls.append(AgentToolCall(id: id, name: name, arguments: args))
+            }
+        }
+
+        if content.isEmpty && reasoning.isEmpty && toolCalls.isEmpty {
+            throw AgentLLMError.emptyResponse
+        }
+
+        return AgentLLMCompletionResult(
+            content: content,
+            reasoning: reasoning,
+            toolCalls: toolCalls,
+            modelUsed: modelUsed,
+            usage: usage
+        )
+    }
+
+    // MARK: - 错误提取与退避策略
+
+    private struct RetryableHTTPError: LocalizedError {
+        let statusCode: Int
+        let message: String
+        let retryAfter: Double?
+
+        var errorDescription: String? {
+            AgentLLMError.httpError(statusCode, message).errorDescription
+        }
+    }
+
+    private static func parseUsage(_ obj: [String: Any]) -> AgentTokenUsage? {
+        let prompt = obj["prompt_tokens"] as? Int ?? 0
+        let completion = obj["completion_tokens"] as? Int ?? 0
+        let total = obj["total_tokens"] as? Int ?? (prompt + completion)
+        guard prompt > 0 || completion > 0 || total > 0 else { return nil }
+        return AgentTokenUsage(promptTokens: prompt, completionTokens: completion, totalTokens: total)
+    }
+
+    private static func extractErrorMessage(from data: Data) -> String {
+        if let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if let err = root["error"] as? [String: Any],
+               let msg = err["message"] as? String, !msg.isEmpty {
+                return msg
+            }
+            if let msg = root["message"] as? String, !msg.isEmpty {
+                return msg
+            }
+        }
+        let raw = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if raw.count > 160 {
+            return String(raw.prefix(160)) + "…"
+        }
+        return raw
+    }
+
+    private static func isRetryableStatus(_ code: Int) -> Bool {
+        code == 429 || code == 502 || code == 503 || code == 504 || code == 529
+    }
+
+    private static func isRetryableError(_ error: Error) -> Bool {
+        if let retryErr = error as? RetryableHTTPError {
+            return isRetryableStatus(retryErr.statusCode)
+        }
+        let nsErr = error as NSError
+        guard nsErr.domain == NSURLErrorDomain else { return false }
+        return nsErr.code == NSURLErrorTimedOut
+            || nsErr.code == NSURLErrorNetworkConnectionLost
+            || nsErr.code == NSURLErrorCannotConnectToHost
+            || nsErr.code == NSURLErrorCannotFindHost
+            || nsErr.code == NSURLErrorNotConnectedToInternet
+            || nsErr.code == NSURLErrorDNSLookupFailed
+    }
+
+    private static func isCancellationURLError(_ error: Error) -> Bool {
+        let nsErr = error as NSError
+        return nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled
+    }
+
+    private static func parseRetryAfter(from response: HTTPURLResponse) -> Double? {
+        guard let raw = response.value(forHTTPHeaderField: "Retry-After")?.trimmingCharacters(in: .whitespacesAndNewlines),
+              let seconds = Double(raw), seconds > 0 else {
+            return nil
+        }
+        return min(max(seconds, 1.0), 15.0)
+    }
+
+    private static func backoffSeconds(attempt: Int) -> Double {
+        attempt <= 1 ? 1.0 : 2.5
+    }
+
+    private static func retryDelay(for error: Error, attempt: Int) -> Double {
+        if let retryErr = error as? RetryableHTTPError, let explicit = retryErr.retryAfter {
+            return explicit
+        }
+        return backoffSeconds(attempt: attempt)
+    }
+}

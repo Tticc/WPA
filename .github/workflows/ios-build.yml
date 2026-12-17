@@ -1,0 +1,92 @@
+name: Build Unsigned iOS IPA
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'ios/**'
+      - 'scripts/**'
+      - '.github/workflows/ios-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  guards:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run guard self-tests
+        run: python3 -B -m unittest discover -s scripts -p "test_*.py" -v
+
+      - name: Run static guards
+        run: python3 -B scripts/check_guards.py
+
+  build-ipa:
+    needs: guards
+    runs-on: macos-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Install XcodeGen
+        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+
+      - name: Generate Xcode project
+        run: |
+          cd ios
+          xcodegen generate
+
+      - name: Build unsigned archive
+        run: |
+          xcodebuild archive \
+            -project ios/WPA.xcodeproj \
+            -scheme WPA \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/WPA.xcarchive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM=""
+
+      - name: Package IPA
+        run: |
+          mkdir -p build/Payload
+          cp -R build/WPA.xcarchive/Products/Applications/WPA.app build/Payload/
+          cd build
+          zip -qry WPA.ipa Payload
+          ls -lh WPA.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WPA-ipa
+          path: build/WPA.ipa
+
+      - name: Publish to GitHub Release (latest)
+        if: github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: WPA Latest Build
+          body: "最新自动构建的未签名 iOS 客户端 `.ipa`（适用于 SideStore 侧载安装）。"
+          files: build/WPA.ipa
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

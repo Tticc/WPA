@@ -1,0 +1,200 @@
+import Foundation
+
+@MainActor
+final class AgentSessionStore: ObservableObject {
+    @Published private(set) var summaries: [AgentSessionSummary] = []
+    @Published var currentSession: AgentSession
+
+    private let fm = FileManager.default
+    private let agentRootDir: URL
+    private let sessionsDir: URL
+    private let encoder = JSONEncoder()
+    private let decoder = JSONDecoder()
+
+    init() {
+        let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        self.agentRootDir = appSupport
+            .appendingPathComponent("WPA", isDirectory: true)
+            .appendingPathComponent("agent", isDirectory: true)
+        self.sessionsDir = agentRootDir.appendingPathComponent("sessions", isDirectory: true)
+
+        try? fm.createDirectory(at: sessionsDir, withIntermediateDirectories: true)
+
+        let loadedSummaries = Self.loadIndex(from: sessionsDir.appendingPathComponent("index.json"), decoder: decoder)
+            .sorted { $0.updatedAt > $1.updatedAt }
+        self.summaries = loadedSummaries
+
+        if let first = loadedSummaries.first,
+           let loadedSession = Self.loadSession(id: first.id, from: sessionsDir, decoder: decoder) {
+            self.currentSession = loadedSession
+        } else {
+            let initial = AgentSession()
+            self.currentSession = initial
+            self.summaries = [initial.makeSummary()]
+            persistIndex()
+            persistSession(initial)
+        }
+    }
+
+    private var indexURL: URL {
+        sessionsDir.appendingPathComponent("index.json")
+    }
+
+    private func sessionFileURL(id: String) -> URL {
+        sessionsDir.appendingPathComponent("\(id).json")
+    }
+
+    func createNewSession(using template: AgentSystemPromptTemplate? = nil) {
+        if currentSession.messages.isEmpty && currentSession.queuedMessages.isEmpty {
+            currentSession.title = "新对话"
+            if let template {
+                currentSession.applyPromptTemplate(template)
+            }
+            currentSession.updatedAt = Date().timeIntervalSince1970
+            saveCurrentSession()
+            return
+        }
+        var fresh = AgentSession()
+        if let template {
+            fresh.applyPromptTemplate(template)
+        }
+        currentSession = fresh
+        upsertSummary(for: fresh)
+        persistSession(fresh)
+        persistIndex()
+    }
+
+    func applyPromptTemplateToCurrentEmptySession(_ template: AgentSystemPromptTemplate) {
+        guard currentSession.messages.isEmpty else { return }
+        currentSession.applyPromptTemplate(template)
+        saveCurrentSession()
+    }
+
+    func selectSession(id: String) {
+        guard id != currentSession.id else { return }
+        if let loaded = Self.loadSession(id: id, from: sessionsDir, decoder: decoder) {
+            currentSession = loaded
+        }
+    }
+
+    func renameSession(id: String, title: String) {
+        let cleaned = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
+
+        if id == currentSession.id {
+            currentSession.title = cleaned
+            currentSession.updatedAt = Date().timeIntervalSince1970
+            saveCurrentSession()
+            return
+        }
+
+        if var target = Self.loadSession(id: id, from: sessionsDir, decoder: decoder) {
+            target.title = cleaned
+            target.updatedAt = Date().timeIntervalSince1970
+            persistSession(target)
+            upsertSummary(for: target)
+            persistIndex()
+        }
+    }
+
+    func deleteSession(id: String) {
+        summaries.removeAll { $0.id == id }
+        try? fm.removeItem(at: sessionFileURL(id: id))
+
+        if currentSession.id == id {
+            if let next = summaries.first,
+               let loaded = Self.loadSession(id: next.id, from: sessionsDir, decoder: decoder) {
+                currentSession = loaded
+            } else {
+                let fresh = AgentSession()
+                currentSession = fresh
+                summaries = [fresh.makeSummary()]
+                persistSession(fresh)
+            }
+        }
+        persistIndex()
+    }
+
+    func clearAllSessions(using template: AgentSystemPromptTemplate? = nil) {
+        try? fm.removeItem(at: sessionsDir)
+        try? fm.createDirectory(at: sessionsDir, withIntermediateDirectories: true)
+        var fresh = AgentSession()
+        if let template {
+            fresh.applyPromptTemplate(template)
+        }
+        currentSession = fresh
+        summaries = [fresh.makeSummary()]
+        persistSession(fresh)
+        persistIndex()
+    }
+
+    func saveCurrentSession() {
+        currentSession.updatedAt = Date().timeIntervalSince1970
+        persistSession(currentSession)
+        upsertSummary(for: currentSession)
+        persistIndex()
+    }
+
+    func deriveTitleIfNeeded(from userText: String) {
+        guard currentSession.title == "新对话" else { return }
+        let singleLine = userText
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !singleLine.isEmpty else { return }
+        if singleLine.count > 18 {
+            currentSession.title = String(singleLine.prefix(18)) + "…"
+        } else {
+            currentSession.title = singleLine
+        }
+    }
+
+    func storageSizeText() -> String {
+        var total: Int64 = 0
+        if let enumerator = fm.enumerator(
+            at: agentRootDir,
+            includingPropertiesForKeys: [.fileSizeKey],
+            options: [.skipsHiddenFiles]
+        ) {
+            for case let fileURL as URL in enumerator {
+                if let size = try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize {
+                    total += Int64(size)
+                }
+            }
+        }
+        return ByteCountFormatter.string(fromByteCount: total, countStyle: .file)
+    }
+
+    private func upsertSummary(for session: AgentSession) {
+        let summary = session.makeSummary()
+        summaries.removeAll { $0.id == summary.id }
+        summaries.insert(summary, at: 0)
+        summaries.sort { $0.updatedAt > $1.updatedAt }
+    }
+
+    private func persistSession(_ session: AgentSession) {
+        guard let data = try? encoder.encode(session) else { return }
+        try? data.write(to: sessionFileURL(id: session.id), options: .atomic)
+    }
+
+    private func persistIndex() {
+        guard let data = try? encoder.encode(summaries) else { return }
+        try? data.write(to: indexURL, options: .atomic)
+    }
+
+    private static func loadIndex(from url: URL, decoder: JSONDecoder) -> [AgentSessionSummary] {
+        guard let data = try? Data(contentsOf: url),
+              let items = try? decoder.decode([AgentSessionSummary].self, from: data) else {
+            return []
+        }
+        return items
+    }
+
+    private static func loadSession(id: String, from dir: URL, decoder: JSONDecoder) -> AgentSession? {
+        let url = dir.appendingPathComponent("\(id).json")
+        guard let data = try? Data(contentsOf: url),
+              let session = try? decoder.decode(AgentSession.self, from: data) else {
+            return nil
+        }
+        return session
+    }
+}

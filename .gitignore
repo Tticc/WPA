@@ -1,0 +1,31 @@
+# Xcode & macOS
+.DS_Store
+*.xcuserstate
+*.xcworkspace/xcuserdata/
+*.xcodeproj/xcuserdata/
+DerivedData/
+build/
+dist/
+*.ipa
+*.xcarchive
+*.mobileprovision
+*.p12
+
+# Generated Xcode project (built via xcodegen)
+ios/WPA.xcodeproj/
+*.xcodeproj/
+
+# Python cache & local virtualenvs
+__pycache__/
+*.py[cod]
+.venv/
+
+# Server runtime data & local env
+*.db
+*.db-shm
+*.db-wal
+.env
+
+# Node / OS
+node_modules/
+Thumbs.db

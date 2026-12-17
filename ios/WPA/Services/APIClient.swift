@@ -1,0 +1,334 @@
+import Foundation
+import UIKit
+
+enum APIError: LocalizedError {
+    case invalidURL
+    case badStatus(Int, String)
+    case decodingFailed(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidURL:
+            return "服务地址格式无效"
+        case .badStatus(let code, let msg):
+            return msg.isEmpty ? "服务器返回错误 (\(code))" : msg
+        case .decodingFailed(let msg):
+            return "数据解析失败：\(msg)"
+        }
+    }
+}
+
+final class APIClient {
+    static let shared = APIClient()
+
+    private let session: URLSession
+    private let decoder: JSONDecoder
+
+    private init() {
+        let cfg = URLSessionConfiguration.default
+        cfg.timeoutIntervalForRequest = 45
+        cfg.timeoutIntervalForResource = 75
+        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        self.session = URLSession(configuration: cfg)
+        self.decoder = JSONDecoder()
+
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.willEnterForegroundNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            // App 切回前台时清理后台挂起留下的僵死 TCP/HTTP2 连接，避免刷书架一直超时离线
+            self?.session.reset {}
+            DebugLogStore.log("HTTP", "已重置 URLSession 连接池")
+        }
+    }
+
+    static func isTransientNetworkError(_ error: Error) -> Bool {
+        if case let .badStatus(code, _) = error as? APIError {
+            return (502...504).contains(code)
+        }
+        let nsErr = error as NSError
+        guard nsErr.domain == NSURLErrorDomain else { return false }
+        return nsErr.code == NSURLErrorTimedOut
+            || nsErr.code == NSURLErrorNetworkConnectionLost
+            || nsErr.code == NSURLErrorCannotConnectToHost
+            || nsErr.code == NSURLErrorCannotFindHost
+            || nsErr.code == NSURLErrorNotConnectedToInternet
+            || nsErr.code == NSURLErrorDNSLookupFailed
+    }
+
+    private func makeURL(baseURL: String, path: String, queryItems: [URLQueryItem] = []) throws -> URL {
+        guard var comp = URLComponents(string: baseURL + path) else {
+            throw APIError.invalidURL
+        }
+        if !queryItems.isEmpty {
+            comp.queryItems = queryItems
+        }
+        guard let url = comp.url else {
+            throw APIError.invalidURL
+        }
+        return url
+    }
+
+    private func requestJSON<T: Decodable>(_ type: T.Type, url: URL, method: String = "GET", body: [String: Any]? = nil) async throws -> T {
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let body {
+            req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
+        let data: Data
+        let resp: URLResponse
+        let start = Date()
+        let pathDesc = url.path + (url.query.map { "?\($0.prefix(60))" } ?? "")
+        do {
+            (data, resp) = try await session.data(for: req)
+        } catch {
+            let ms = Int(Date().timeIntervalSince(start) * 1000)
+            let nsErr = error as NSError
+            DebugLogStore.log("HTTP", "ERR \(method) \(pathDesc) [\(url.host ?? "")] \(ms)ms \(nsErr.domain)(\(nsErr.code)): \(nsErr.localizedDescription)")
+            if nsErr.domain == NSURLErrorDomain {
+                session.reset {}
+            }
+            throw error
+        }
+        let ms = Int(Date().timeIntervalSince(start) * 1000)
+        if let http = resp as? HTTPURLResponse {
+            DebugLogStore.log("HTTP", "\(http.statusCode) \(method) \(pathDesc) [\(url.host ?? "")] \(ms)ms \(data.count)B")
+        }
+        if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            let errMsg = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String ?? ""
+            throw APIError.badStatus(http.statusCode, errMsg)
+        }
+        do {
+            return try decoder.decode(T.self, from: data)
+        } catch {
+            throw APIError.decodingFailed(error.localizedDescription)
+        }
+    }
+
+    private func postFormRedirect(url: URL, params: [String: String]) async throws {
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/x-www-form-urlencoded; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        var comp = URLComponents()
+        comp.queryItems = params.map { URLQueryItem(name: $0.key, value: $0.value) }
+        req.httpBody = (comp.percentEncodedQuery ?? "").data(using: .utf8)
+        let (_, resp) = try await session.data(for: req)
+        if let http = resp as? HTTPURLResponse, !(200...399).contains(http.statusCode) {
+            throw APIError.badStatus(http.statusCode, "请求失败")
+        }
+    }
+
+    // MARK: - Health & Books
+
+    func healthCheck(baseURL: String) async -> Bool {
+        guard let url = try? makeURL(baseURL: baseURL, path: "/health") else { return false }
+        do {
+            var req = URLRequest(url: url)
+            req.timeoutInterval = 4
+            let (_, resp) = try await session.data(for: req)
+            return (resp as? HTTPURLResponse)?.statusCode == 200
+        } catch {
+            return false
+        }
+    }
+
+    func fetchVPSMetrics(baseURL: String) async throws -> VPSMetrics {
+        let url = try makeURL(baseURL: baseURL, path: "/api/vps")
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 8
+        // 高频轮询取消时不重置书架共用的连接池，也不刷屏调试日志。
+        let (data, response) = try await session.data(for: request)
+        if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+            let message = http.statusCode == 404 ? "书架服务尚未启用 VPS 监控" : "无法获取主机指标 (\(http.statusCode))"
+            throw APIError.badStatus(http.statusCode, message)
+        }
+        return try decoder.decode(VPSMetrics.self, from: data)
+    }
+
+    func fetchBooks(baseURL: String, query: String = "") async throws -> [Book] {
+        var items: [URLQueryItem] = []
+        if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            items.append(URLQueryItem(name: "q", value: query))
+        }
+        let url = try makeURL(baseURL: baseURL, path: "/api/books", queryItems: items)
+        let res = try await requestJSON(BooksResponse.self, url: url)
+        return res.books
+    }
+
+    func fetchBookDetail(baseURL: String, bookKey: String) async throws -> BookDetailResponse {
+        let url = try makeURL(baseURL: baseURL, path: "/api/book", queryItems: [
+            URLQueryItem(name: "key", value: bookKey)
+        ])
+        return try await requestJSON(BookDetailResponse.self, url: url)
+    }
+
+    func fetchReadTarget(baseURL: String, bookKey: String) async throws -> ReadTargetResponse {
+        let url = try makeURL(baseURL: baseURL, path: "/api/read-target", queryItems: [
+            URLQueryItem(name: "key", value: bookKey)
+        ])
+        return try await requestJSON(ReadTargetResponse.self, url: url)
+    }
+
+    func fetchChapter(baseURL: String, chapterUrl: String, sync: Bool = true) async throws -> ChapterContent {
+        let url = try makeURL(baseURL: baseURL, path: "/api/cache", queryItems: [
+            URLQueryItem(name: "url", value: chapterUrl),
+            URLQueryItem(name: "sync", value: sync ? "1" : "0")
+        ])
+        return try await requestJSON(ChapterContent.self, url: url)
+    }
+
+    func fetchChaptersBatch(baseURL: String, startUrl: String, count: Int = 30, includeStart: Bool = true, sync: Bool = false) async throws -> [ChapterContent] {
+        let url = try makeURL(baseURL: baseURL, path: "/api/cache/batch", queryItems: [
+            URLQueryItem(name: "url", value: startUrl),
+            URLQueryItem(name: "count", value: String(count)),
+            URLQueryItem(name: "include_start", value: includeStart ? "1" : "0"),
+            URLQueryItem(name: "sync", value: sync ? "1" : "0")
+        ])
+        let res = try await requestJSON(BatchCacheResponse.self, url: url)
+        return res.chapters
+    }
+
+    func syncProgress(baseURL: String, bookKey: String, chapterTitle: String, chapterUrl: String) async throws {
+        let url = try makeURL(baseURL: baseURL, path: "/api/progress")
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        let payload: [String: String] = [
+            "book_key": bookKey,
+            "chapter_title": chapterTitle,
+            "chapter_url": chapterUrl
+        ]
+        req.httpBody = try JSONSerialization.data(withJSONObject: payload)
+        let (_, resp) = try await session.data(for: req)
+        if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            throw APIError.badStatus(http.statusCode, "同步进度失败")
+        }
+    }
+
+    func togglePin(baseURL: String, bookKey: String) async throws {
+        let url = try makeURL(baseURL: baseURL, path: "/pin")
+        try await postFormRedirect(url: url, params: ["book_key": bookKey])
+    }
+
+    func deleteBook(baseURL: String, bookKey: String) async throws {
+        let url = try makeURL(baseURL: baseURL, path: "/delete")
+        try await postFormRedirect(url: url, params: ["book_key": bookKey])
+    }
+
+    // MARK: - Vocab
+
+    func fetchVocabList(baseURL: String, page: Int = 1, size: Int = 30, desc: Bool = true, query: String = "", filter: String = "all") async throws -> VocabListResponse {
+        var items = [
+            URLQueryItem(name: "page", value: String(page)),
+            URLQueryItem(name: "size", value: String(size)),
+            URLQueryItem(name: "desc", value: desc ? "1" : "0"),
+            URLQueryItem(name: "filter", value: filter)
+        ]
+        if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            items.append(URLQueryItem(name: "q", value: query))
+        }
+        let url = try makeURL(baseURL: baseURL, path: "/api/vocab/list", queryItems: items)
+        return try await requestJSON(VocabListResponse.self, url: url)
+    }
+
+    func drawNewWord(baseURL: String) async throws -> VocabActionResponse {
+        let url = try makeURL(baseURL: baseURL, path: "/api/vocab/draw")
+        return try await requestJSON(VocabActionResponse.self, url: url, method: "POST", body: [:])
+    }
+
+    func setWordMastered(baseURL: String, wordId: Int, mastered: Bool) async throws -> VocabActionResponse {
+        let url = try makeURL(baseURL: baseURL, path: "/api/vocab/master")
+        return try await requestJSON(VocabActionResponse.self, url: url, method: "POST", body: [
+            "id": wordId,
+            "mastered": mastered
+        ])
+    }
+
+    func fetchVocabWord(baseURL: String, wordId: Int? = nil, seq: Int? = nil) async throws -> VocabActionResponse {
+        var items: [URLQueryItem] = []
+        if let wordId {
+            items.append(URLQueryItem(name: "id", value: String(wordId)))
+        }
+        if let seq {
+            items.append(URLQueryItem(name: "seq", value: String(seq)))
+        }
+        let url = try makeURL(baseURL: baseURL, path: "/api/vocab/word", queryItems: items)
+        return try await requestJSON(VocabActionResponse.self, url: url)
+    }
+
+    // MARK: - Bark Push Config
+
+    func fetchBarkConfig(baseURL: String) async throws -> BarkConfigResponse {
+        let url = try makeURL(baseURL: baseURL, path: "/api/bark/config")
+        return try await requestJSON(BarkConfigResponse.self, url: url)
+    }
+
+    func saveBarkConfig(baseURL: String, barkServer: String, barkKey: String?, enabled: Bool) async throws -> BarkConfigResponse {
+        let url = try makeURL(baseURL: baseURL, path: "/api/bark/config")
+        var body: [String: Any] = [
+            "bark_server": barkServer,
+            "enabled": enabled
+        ]
+        if let barkKey, !barkKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            body["bark_key"] = barkKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return try await requestJSON(BarkConfigResponse.self, url: url, method: "POST", body: body)
+    }
+
+    func testBarkPush(baseURL: String) async throws -> BarkActionResponse {
+        let url = try makeURL(baseURL: baseURL, path: "/api/bark/test")
+        return try await requestJSON(BarkActionResponse.self, url: url, method: "POST", body: [:])
+    }
+
+    func triggerVocabPushNow(baseURL: String) async throws -> VocabActionResponse {
+        let url = try makeURL(baseURL: baseURL, path: "/api/vocab/push-now")
+        return try await requestJSON(VocabActionResponse.self, url: url, method: "POST", body: [:])
+    }
+
+    // MARK: - Ebook Upload & Import
+
+    func uploadEbook(
+        baseURL: String,
+        fileURL: URL,
+        filename: String,
+        bookTitle: String,
+        bookId: String,
+        author: String,
+        siteName: String = "Z-Library",
+        catalogURL: String = ""
+    ) async throws -> EbookImportResponse {
+        let items = [
+            URLQueryItem(name: "filename", value: filename),
+            URLQueryItem(name: "book_title", value: bookTitle),
+            URLQueryItem(name: "book_id", value: bookId),
+            URLQueryItem(name: "author", value: author),
+            URLQueryItem(name: "site_name", value: siteName),
+            URLQueryItem(name: "catalog_url", value: catalogURL)
+        ]
+        let url = try makeURL(baseURL: baseURL, path: "/api/import/ebook", queryItems: items)
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 180
+        req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+
+        let start = Date()
+        let (data, resp) = try await session.upload(for: req, fromFile: fileURL)
+        let ms = Int(Date().timeIntervalSince(start) * 1000)
+        if let http = resp as? HTTPURLResponse {
+            DebugLogStore.log("HTTP", "\(http.statusCode) POST /api/import/ebook \(ms)ms \(data.count)B")
+            if !(200...299).contains(http.statusCode) {
+                let errMsg = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String ?? ""
+                throw APIError.badStatus(http.statusCode, errMsg.isEmpty ? "导入电子书失败 (\(http.statusCode))" : errMsg)
+            }
+        }
+        do {
+            return try decoder.decode(EbookImportResponse.self, from: data)
+        } catch {
+            throw APIError.decodingFailed(error.localizedDescription)
+        }
+    }
+}

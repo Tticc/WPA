@@ -1,0 +1,53 @@
+# WPA (Wenc's Personal Agent)
+
+> 集 **AI Agent 对话联网**、**私人云端书架与听书**、**四六级背单词与翻译**、**VPS 流量与硬件监控**于一体的个人随身工作台（iOS 原生端 + Python 私有服务端 + Safari 抓源脚本），支持通过 **SideStore** 免电脑侧载与 OTA 覆盖更新。
+
+---
+
+## 一、仓库结构
+
+- [`ios/`](ios/project.yml)：SwiftUI 原生 iOS 客户端源码（`ios/WPA/`）与 XcodeGen 工程配置。
+- [`server/`](server/wpa_server.py)：纯 Python 标准库 + SQLite 轻量后端（书架、EPUB/TXT 拆章导入、词库调度、Bark 通知、VPS 监控），部署单元见 [`wpa-server.service`](server/deploy/wpa-server.service)。
+- [`userscript/`](userscript/wpa-reader.user.js)：iPhone Safari Userscripts 网文抓源与净读用户脚本。
+- [`scripts/`](scripts/check_guards.py)：跨端静态架构守卫与 iOS 模型测试。
+- [`docs/`](docs/agent-plan.md)：[Agent 架构与交互规则](docs/agent-plan.md)、[Bark 通知接入指南](docs/bark_push_guide.md)。
+
+---
+
+## 二、核心特性
+
+- **Agent 对话与联网**：独立模块封装，支持 Tavily 关键词搜索与逐次审批的静态网页读取（`web_fetch`，兼容代理 Fake-IP），生成期间支持排队、编辑与批量插入消息，详见 [Agent 规划文档](docs/agent-plan.md)。
+- **书架与永久离线阅读/听书**：支持 Z-Library 搜书导入（EPUB/TXT 流式上传 VPS 拆章）与 Safari 抓源；支持整本章节离线持久化到 iOS 沙盒、4 套护眼主题、熄屏后台听书（`AVSpeechSynthesizer` + `MPNowPlayingInfoCenter`）。
+- **学习与 VPS 监控**：四六级背单词（本地早晚定时提醒 + Bark 推送 `wpa://` 直达）、中英翻译，以及通过 `GET /api/vps` 查看 Tailscale 服务端整机流量（vnStat）、实时速率和 CPU/内存/磁盘状态。
+- **单一 App ID 占用**：无任何多余 App Extension，SideStore 侧载仅占 **1 个** App ID 名额。
+
+---
+
+## 三、服务端与客户端接入
+
+- **默认服务地址**：`https://dedirock-1027226087.tail4aa29a.ts.net`（Tailscale MagicDNS HTTPS）
+- **Tailscale 内网直连**：`http://100.73.31.5:8090`（可在 App「设置」页随时切换并测试 `/health`）
+- **VPS 服务管理**（服务名：`wpa-server.service`，目录：`/opt/wpa/`，数据库：`/opt/wpa/wpa.db` 与 `/opt/wpa/vocab.db`）：
+  ```bash
+  ssh dedirock "systemctl status wpa-server.service"
+  ssh dedirock "systemctl restart wpa-server.service"
+  ```
+- **Safari 油猴脚本下载**：在 iPhone Safari 访问 `http://100.73.31.5:8090/script` 获取最新 `wpa-reader.user.js`。
+
+---
+
+## 四、本地测试与云端打包
+
+### 本地校验（Windows / Linux 通用）
+```bash
+python -B scripts/check_guards.py
+python -B -m unittest discover -s scripts -p "test_*.py" -v
+python -B -m unittest discover -s server/tests -p "test_*.py" -v
+node --check userscript/wpa-reader.user.js
+node userscript/tests/test-parser.mjs
+```
+
+### 云端编译与 SideStore 安装
+1. 推送 `ios/**` 或 `scripts/**` 到 `main` 后，[ios-build.yml](.github/workflows/ios-build.yml) 自动在 `macos-latest` 生成未签名 `WPA.ipa` 并发布到 **Releases → `latest`**。
+2. 首次安装从 GitHub Releases 下载 `WPA.ipa` 到「文件」App，通过 **SideStore → `My Apps` → `+`** 完成签名安装。
+3. 后续更新可直接在 App **「设置 → 应用更新」** 内一键检查、覆盖下载并通过 SideStore 原地覆盖安装。
