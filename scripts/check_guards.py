@@ -539,6 +539,11 @@ def check_info_plist(root: Path) -> list[str]:
                 "[info-plist] NSAllowsLocalNetworking is forbidden (breaks HTTP direct IP / ATS behavior)"
             )
 
+    for perm_key in ("NSMicrophoneUsageDescription", "NSSpeechRecognitionUsageDescription"):
+        val = data.get(perm_key)
+        if not isinstance(val, str) or not val.strip():
+            errors.append(f"[info-plist] missing or empty '{perm_key}'")
+
     return errors
 
 

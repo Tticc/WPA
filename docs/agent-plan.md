@@ -8,7 +8,7 @@
 
 1. **严格模块独立**：`ios/WPA/Agent/` 与 [AgentView.swift](../ios/WPA/Views/AgentView.swift) 构成完全自包含的子模块。
    - **零业务依赖**：不引用、不依赖 `ReaderSettings`、`LocalStore`、`APIClient`、`LocalDictionary`、`NotificationManager`、`SpeechManager`、`DebugLogStore`、`SettingsView` 或 `ContentView` 的内部实现。
-   - **仅依赖基础层**：使用系统框架（`SwiftUI`、`Foundation`、`Security`、`UIKit`）、系统库 `libxml2` 以及公共视觉规范 [AppTheme.swift](../ios/WPA/Models/AppTheme.swift)。
+   - **仅依赖基础层**：使用系统框架（`SwiftUI`、`Foundation`、`Security`、`UIKit`、`Speech`、`AVFoundation`）、系统库 `libxml2` 以及公共视觉规范 [AppTheme.swift](../ios/WPA/Models/AppTheme.swift)。
 2. **独立存储与凭证**：
    - API Key 使用 iOS `Security` Keychain 加密存储（服务名 `com.tticc.wpa.agent`），不写入 `UserDefaults`、会话 JSON 或日志。
    - 非敏感配置存储在独立的 `UserDefaults` Key（`wpa_agent_config_v1`）。
@@ -76,12 +76,14 @@ ios/WPA/
 │   │   ├── AgentPromptBuilder.swift      # 动态系统提示词组装器
 │   │   ├── AgentContextCompactor.swift   # 上下文裁剪与摘要生成
 │   │   ├── AgentLLMClient.swift          # OpenAI Chat Completions 兼容客户端（SSE + 重试 + Fallback）
-│   │   └── AgentRunner.swift             # 核心循环状态机（@MainActor）
+│   │   ├── AgentRunner.swift             # 核心循环状态机（@MainActor）
+│   │   └── AgentVoiceInputController.swift # 原生 Speech + AVAudioEngine 语音听写状态机
 │   ├── Storage/
 │   │   ├── AgentConfigStore.swift        # 配置与 Keychain 同步管理
 │   │   └── AgentSessionStore.swift       # 多会话原子写盘与索引管理
 │   └── Views/
-│       ├── AgentComposerBar.swift        # 输入、编辑与重新提问确认
+│       ├── AgentComposerBar.swift        # 输入、语音听写按钮、编辑与重新提问确认
+│       ├── AgentVoiceInputBanner.swift   # 录音波形状态条、权限引导条与错误提示条
 │       ├── AgentLatexFormatter.swift     # 轻量 LaTeX 数学公式转译与盒装答案提取
 │       ├── AgentMarkdownParser.swift     # GFM 表格、列表、围栏代码块与行内公式解析器
 │       ├── AgentMarkdownView.swift       # SwiftUI 原生 Markdown、表格与公式块渲染视图
@@ -101,6 +103,7 @@ ios/WPA/
 - **未配置 Key 引导态**：未完成 Base URL / 模型 / API Key 配置且会话为空时，引导一键打开独立设置页。
 - **欢迎空态**：展示「端侧独立 Agent · 已就绪」淡柠黄徽章与 3 个快捷提问胶囊。
 - **对话主态**：用户深色/浅青右侧气泡 + 助手透亮白卡（支持 Markdown 标题/引用/缩进与任务列表/GFM 原生 `Grid` 表格、轻量 LaTeX 行内/块级公式与 `\boxed{}` 徽章高亮、推理过程折叠区、代码块复制、流式光标、重试与复制）；工具列表非空时自动展示工具执行轨迹与权限审批卡片。
+- **语音听写态**：输入栏提供麦克风按钮，支持端侧优先实时听写并安全拼接到现有文本末尾；录音期间展开海盐青柠呼吸状态条、实时音量波形、计时与「取消 / 完成」控制，支持录音中直接发送，并在权限被拒时引导一键前往系统设置；切 Tab、切会话、打开弹窗或退后台时自动停止采集并释放 `AVAudioSession`。
 - **历史会话抽屉 & 独立设置 Sheet**：均通过导航栏进入，完全自包含。
 
 ### 联网搜索与网页读取

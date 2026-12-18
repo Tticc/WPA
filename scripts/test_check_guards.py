@@ -43,6 +43,8 @@ targets:
                 "UIBackgroundModes": ["audio"],
                 "CFBundleURLTypes": [{"CFBundleURLSchemes": ["wpa"]}],
                 "NSAppTransportSecurity": {"NSAllowsArbitraryLoads": True},
+                "NSMicrophoneUsageDescription": "用于语音输入",
+                "NSSpeechRecognitionUsageDescription": "用于语音转文字",
             },
             fh,
         )
@@ -163,6 +165,24 @@ class CheckGuardsTests(unittest.TestCase):
             plistlib.dump(data, fh)
         errs = check_guards.check_info_plist(self.root)
         self.assertTrue(any("NSAllowsLocalNetworking" in e for e in errs))
+
+    def test_catches_missing_voice_usage_descriptions(self) -> None:
+        plist_path = self.root / "ios/WPA/Resources/Info.plist"
+        for key in ("NSMicrophoneUsageDescription", "NSSpeechRecognitionUsageDescription"):
+            with plist_path.open("rb") as fh:
+                data = plistlib.load(fh)
+            data[key] = "   "
+            with plist_path.open("wb") as fh:
+                plistlib.dump(data, fh)
+            errs = check_guards.check_info_plist(self.root)
+            self.assertTrue(any(key in e for e in errs))
+
+            del data[key]
+            with plist_path.open("wb") as fh:
+                plistlib.dump(data, fh)
+            errs = check_guards.check_info_plist(self.root)
+            self.assertTrue(any(key in e for e in errs))
+            make_minimal_valid_repo(self.root)
 
     def test_catches_unbalanced_swift_and_budget_ignoring_comments(self) -> None:
         # 650 comment lines + 5 code lines must pass budget

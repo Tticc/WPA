@@ -9,7 +9,7 @@ struct ContentView: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
-                AgentView()
+                AgentView(isActive: selectedTab == .agent)
                     .opacity(selectedTab == .agent ? 1 : 0)
                     .allowsHitTesting(selectedTab == .agent)
                     .accessibilityHidden(selectedTab != .agent)

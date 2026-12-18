@@ -5,6 +5,7 @@ struct AgentComposerBar: View {
     @ObservedObject var runner: AgentRunner
     @ObservedObject var sessionStore: AgentSessionStore
     @ObservedObject var configStore: AgentConfigStore
+    @ObservedObject var voiceInput: AgentVoiceInputController
     @Binding var editingMessage: AgentMessage?
     @Binding var isAutoScrollEnabled: Bool
     var isInputFocused: FocusState<Bool>.Binding
@@ -15,7 +16,7 @@ struct AgentComposerBar: View {
     private var isEditing: Bool { editingMessage != nil || runner.delivery.editingID != nil }
     private var text: Binding<String> { isEditing ? $editText : $inputText }
     private var canSend: Bool { !text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    private var showStop: Bool { runner.isRunning && !canSend }
+    private var showStop: Bool { runner.isRunning && !canSend && !voiceInput.isActive }
     private var sendButtonBackground: Color {
         if showStop { return .red }
         return colorScheme == .dark ? AppTheme.softPillBackground : AppTheme.primaryText
@@ -40,6 +41,9 @@ struct AgentComposerBar: View {
                             runner.sendQueued(ids, sessionStore: sessionStore, configStore: configStore)
                         },
                         onEdit: { item in
+                            if voiceInput.isActive {
+                                voiceInput.cancel()
+                            }
                             editText = item.content
                             runner.delivery.editingID = item.id
                             isInputFocused.wrappedValue = true
@@ -50,7 +54,7 @@ struct AgentComposerBar: View {
                             sessionStore.saveCurrentSession()
                         }
                     )
-                    .disabled(isEditing)
+                    .disabled(isEditing || voiceInput.isActive)
                 }
 
                 if isEditing {
@@ -64,23 +68,90 @@ struct AgentComposerBar: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 5)
                 }
+
+                if voiceInput.isActive {
+                    AgentVoiceRecordingBanner(
+                        statusLabel: voiceInput.statusLabel,
+                        elapsedText: voiceInput.formattedElapsedTime,
+                        waveformLevels: voiceInput.waveformLevels,
+                        isFinalizing: voiceInput.phase == .finalizing,
+                        onCancel: { voiceInput.cancel() },
+                        onFinish: { voiceInput.finish() }
+                    )
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                } else if let issue = voiceInput.permissionIssue {
+                    AgentVoicePermissionBanner(
+                        issue: issue,
+                        onOpenSettings: { voiceInput.openSystemSettings() },
+                        onDismiss: { voiceInput.dismissPermissionIssue() }
+                    )
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                } else if let error = voiceInput.errorMessage {
+                    AgentVoiceErrorBanner(
+                        message: error,
+                        onDismiss: { voiceInput.dismissError() }
+                    )
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+
                 HStack(alignment: .bottom, spacing: 8) {
                     TextField("给 Agent 发消息...", text: text, axis: .vertical)
                         .font(.subheadline)
                         .foregroundStyle(AppTheme.primaryText)
                         .lineLimit(1...5)
                         .focused(isInputFocused)
+                        .disabled(voiceInput.isActive)
                         .padding(.vertical, 6)
                         .padding(.horizontal, 4)
 
                     Button {
+                        if voiceInput.isActive {
+                            voiceInput.finish()
+                        } else {
+                            isInputFocused.wrappedValue = false
+                            if isEditing {
+                                voiceInput.start(initialText: editText) { editText = $0 }
+                            } else {
+                                voiceInput.start(initialText: inputText) { inputText = $0 }
+                            }
+                        }
+                    } label: {
+                        Image(systemName: voiceInput.isActive ? "mic.fill" : "mic")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(width: 34, height: 34)
+                            .background(voiceInput.isActive ? AppTheme.softPillBackground : AppTheme.unselectedFill)
+                            .foregroundStyle(voiceInput.isActive ? AppTheme.toggleTint : AppTheme.secondaryText)
+                            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                    .stroke(voiceInput.isActive ? AppTheme.toggleTint.opacity(0.6) : .clear, lineWidth: 1)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(voiceInput.phase == .finalizing)
+                    .accessibilityLabel(voiceInput.isActive ? "完成语音输入" : "语音输入")
+
+                    Button {
                         if showStop {
                             runner.stop()
-                        } else if let message = editingMessage,
-                                  sessionStore.currentSession.hasLaterQuestion(after: message.id) {
-                            confirmTruncation = true
                         } else {
-                            submit()
+                            if voiceInput.isActive {
+                                let committed = voiceInput.stopImmediatelyAndCommit()
+                                if isEditing {
+                                    editText = committed
+                                } else {
+                                    inputText = committed
+                                }
+                                if committed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    return
+                                }
+                            }
+                            if let message = editingMessage,
+                               sessionStore.currentSession.hasLaterQuestion(after: message.id) {
+                                confirmTruncation = true
+                            } else {
+                                submit()
+                            }
                         }
                     } label: {
                         Image(systemName: showStop ? "stop.fill" : (runner.delivery.editingID == nil ? "arrow.up" : "checkmark"))
@@ -100,7 +171,7 @@ struct AgentComposerBar: View {
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(AppTheme.cardBorder, lineWidth: 1)
+                        .stroke(voiceInput.isActive ? AppTheme.toggleTint.opacity(0.75) : AppTheme.cardBorder, lineWidth: voiceInput.isActive ? 1.3 : 1)
                 )
 
                 Text(sessionStore.currentSession.tokenStats.formattedSummary)
@@ -114,7 +185,13 @@ struct AgentComposerBar: View {
             .padding(.bottom, 5)
             .background(AppTheme.barGlassBackground)
         }
+        .animation(.easeInOut(duration: 0.2), value: voiceInput.phase)
+        .animation(.easeInOut(duration: 0.2), value: voiceInput.permissionIssue)
+        .animation(.easeInOut(duration: 0.2), value: voiceInput.errorMessage)
         .onChange(of: editingMessage?.id) { _, _ in
+            if voiceInput.isActive {
+                voiceInput.cancel()
+            }
             guard let message = editingMessage else { return }
             editText = message.content
             isInputFocused.wrappedValue = true
@@ -135,6 +212,9 @@ struct AgentComposerBar: View {
     }
 
     private func endEditing() {
+        if voiceInput.isActive {
+            voiceInput.cancel()
+        }
         editingMessage = nil
         runner.delivery.editingID = nil
         editText = ""

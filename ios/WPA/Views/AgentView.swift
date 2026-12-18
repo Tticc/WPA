@@ -3,10 +3,14 @@ import UIKit
 
 struct AgentView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.scenePhase) private var scenePhase
+
+    var isActive: Bool = true
 
     @StateObject private var configStore = AgentConfigStore()
     @StateObject private var sessionStore = AgentSessionStore()
     @StateObject private var runner = AgentRunner()
+    @StateObject private var voiceInput = AgentVoiceInputController()
 
     @State private var editingMessage: AgentMessage?
     @State private var showSessionsSheet: Bool = false
@@ -39,6 +43,7 @@ struct AgentView: View {
                             runner: runner,
                             sessionStore: sessionStore,
                             configStore: configStore,
+                            voiceInput: voiceInput,
                             editingMessage: $editingMessage,
                             isAutoScrollEnabled: $isAutoScrollEnabled,
                             isInputFocused: $isInputFocused
@@ -138,7 +143,31 @@ struct AgentView: View {
                 runner.bindSession(sessionStore.currentSession.id)
                 runner.syncTools(with: configStore)
             }
+            .onDisappear {
+                voiceInput.stopIfNeeded(keepTranscript: true)
+            }
+            .onChange(of: isActive) { _, active in
+                if !active {
+                    voiceInput.stopIfNeeded(keepTranscript: true)
+                }
+            }
+            .onChange(of: scenePhase) { _, newPhase in
+                if newPhase != .active {
+                    voiceInput.stopIfNeeded(keepTranscript: true)
+                }
+            }
+            .onChange(of: showSessionsSheet) { _, presented in
+                if presented {
+                    voiceInput.stopIfNeeded(keepTranscript: true)
+                }
+            }
+            .onChange(of: showSettingsSheet) { _, presented in
+                if presented {
+                    voiceInput.stopIfNeeded(keepTranscript: true)
+                }
+            }
             .onChange(of: sessionStore.currentSession.id) { _, _ in
+                voiceInput.stopIfNeeded(keepTranscript: true)
                 runner.bindSession(sessionStore.currentSession.id)
                 editingMessage = nil
                 dismissKeyboard()
