@@ -37,7 +37,8 @@ jobs:
       - name: Run Python server tests
         run: python3 -B -m unittest discover -s server/tests -p "test_*.py" -v
 
-      - name: Check userscript syntax & run parser tests
+      - name: Check PWA JS & userscript syntax and run parser tests
         run: |
+          for f in server/pwa/assets/*.js; do node --check "$f"; done
           node --check userscript/wpa-reader.user.js
           node userscript/tests/test-parser.mjs

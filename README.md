@@ -7,7 +7,7 @@
 ## 一、仓库结构
 
 - [`ios/`](ios/project.yml)：SwiftUI 原生 iOS 客户端源码（`ios/WPA/`）与 XcodeGen 工程配置。
-- [`server/`](server/wpa_server.py)：纯 Python 标准库 + SQLite 轻量后端（书架、EPUB/TXT 拆章导入、词库调度、Bark 通知、VPS 监控），部署单元见 [`wpa-server.service`](server/deploy/wpa-server.service)。
+- [`server/`](server/wpa_server.py)：纯 Python 标准库 + SQLite 轻量后端（核心 API 入口 `wpa_server.py`、书架存储 [`bookshelf_store.py`](server/bookshelf_store.py)、独立 Web/PWA 层 [`pwa/`](server/pwa/__init__.py)、WebPush [`web_push.py`](server/web_push.py)、EPUB/TXT 拆章导入、词库调度、Bark 通知、VPS 监控），部署单元见 [`wpa-server.service`](server/deploy/wpa-server.service)（同步 VPS `/opt/wpa/` 时需包含同目录模块与 `pwa/` 目录）。
 - [`userscript/`](userscript/wpa-reader.user.js)：iPhone Safari Userscripts 网文抓源与净读用户脚本。
 - [`scripts/`](scripts/check_guards.py)：跨端静态架构守卫与 iOS 模型测试。
 - [`docs/`](docs/agent-plan.md)：[Agent 架构与交互规则](docs/agent-plan.md)、[Bark 通知接入指南](docs/bark_push_guide.md)。

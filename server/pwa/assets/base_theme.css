@@ -1,0 +1,27 @@
+  :root {
+    --bg: #f6f1e7; --card: #fffdf8; --text: #2b241d; --muted: #7c6f5e;
+    --border: rgba(90,72,48,0.14); --accent: #9a5b13; --btn: #efe7d8;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f0f11; --card: #1a1a1e; --text: #dcdce0; --muted: #8e8e93;
+      --border: rgba(255,255,255,0.12); --accent: #d48932; --btn: #26262b;
+    }
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { touch-action: manipulation; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+    padding: calc(env(safe-area-inset-top, 0px) + 14px) calc(env(safe-area-inset-right, 0px) + 14px) calc(env(safe-area-inset-bottom, 0px) + 28px) calc(env(safe-area-inset-left, 0px) + 14px);
+    min-height: 100vh;
+  }
+  .wrap { max-width: 720px; margin: 0 auto; }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; min-height: 38px;
+    padding: 0 13px; border-radius: 10px; border: 1px solid var(--border);
+    background: var(--btn); color: var(--text); text-decoration: none; font-size: 14px; font-weight: 600; cursor: pointer;
+  }
+  .btn.primary { background: var(--accent); color: #fff; border-color: transparent; }
+  .btn.ghost { background: transparent; }
+  .btn.danger { color: #c94a4a; }
