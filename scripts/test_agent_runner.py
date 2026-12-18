@@ -39,3 +39,16 @@ class AgentRunnerTests(unittest.TestCase):
         program += (HERE / "agent_web_content_tests.swift").read_text(encoding="utf-8")
         subprocess.run(["swift", "-swift-version", "5", "-Xcc", f"-I{headers}", "-import-objc-header",
                         str(tools / "AgentHTML.h"), "-lxml2", "-"], input=program.encode(), check=True, timeout=90)
+
+    @unittest.skipUnless(shutil.which("swift"), "Swift interpreter unavailable")
+    def test_markdown_parser(self):
+        views = AGENT / "Views"
+        sources = [
+            views / "AgentMarkdownParser.swift",
+            views / "AgentLatexFormatter.swift",
+            HERE / "agent_markdown_tests.swift",
+        ]
+        body = "\n".join(path.read_text(encoding="utf-8") for path in sources)
+        body = body.replace("import Foundation", "")
+        program = "import Foundation\n" + body
+        subprocess.run(["swift", "-swift-version", "5", "-"], input=program.encode(), check=True, timeout=90)

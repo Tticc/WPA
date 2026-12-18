@@ -82,8 +82,11 @@ ios/WPA/
 │   │   └── AgentSessionStore.swift       # 多会话原子写盘与索引管理
 │   └── Views/
 │       ├── AgentComposerBar.swift        # 输入、编辑与重新提问确认
+│       ├── AgentLatexFormatter.swift     # 轻量 LaTeX 数学公式转译与盒装答案提取
+│       ├── AgentMarkdownParser.swift     # GFM 表格、列表、围栏代码块与行内公式解析器
+│       ├── AgentMarkdownView.swift       # SwiftUI 原生 Markdown、表格与公式块渲染视图
 │       ├── AgentMessageQueueView.swift    # 待发送面板与单条、整批插入
-│       ├── AgentMessageBubble.swift      # 用户气泡、助手 Markdown 卡片、思考折叠、预留工具与审批卡
+│       ├── AgentMessageBubble.swift      # 用户气泡、助手卡片壳层、代码块复制、思考折叠、预留工具与审批卡
 │       ├── AgentSessionListView.swift    # 历史会话列表（切换、重命名、删除、新建）
 │       └── AgentSettingsView.swift       # Agent 独立配置页（4 套预设、连通测试、提示词编辑与预览）
 └── Views/
@@ -97,7 +100,7 @@ ios/WPA/
 遵循 `AppTheme`（海盐青柠淡底 + 极简黑字）：
 - **未配置 Key 引导态**：未完成 Base URL / 模型 / API Key 配置且会话为空时，引导一键打开独立设置页。
 - **欢迎空态**：展示「端侧独立 Agent · 已就绪」淡柠黄徽章与 3 个快捷提问胶囊。
-- **对话主态**：用户深色/浅青右侧气泡 + 助手透亮白卡（支持推理过程折叠区、代码块复制、流式光标、重试与复制）；工具列表非空时自动展示工具执行轨迹与权限审批卡片。
+- **对话主态**：用户深色/浅青右侧气泡 + 助手透亮白卡（支持 Markdown 标题/引用/缩进与任务列表/GFM 原生 `Grid` 表格、轻量 LaTeX 行内/块级公式与 `\boxed{}` 徽章高亮、推理过程折叠区、代码块复制、流式光标、重试与复制）；工具列表非空时自动展示工具执行轨迹与权限审批卡片。
 - **历史会话抽屉 & 独立设置 Sheet**：均通过导航栏进入，完全自包含。
 
 ### 联网搜索与网页读取
