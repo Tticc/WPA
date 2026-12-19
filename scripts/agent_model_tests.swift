@@ -1,0 +1,80 @@
+@MainActor enum AgentKeychainStore {
+    static var keys: [String: String] = [:]
+    static func read(account: String) -> String { keys[account] ?? "" }
+    static func save(_ value: String, account: String) { keys[account] = value }
+}
+
+@MainActor func checkProfiles() throws {
+    let legacy = Data(#"{"preset":"openai","baseURL":"https://proxy.test/v1","model":"old","fallbackModel":"backup","profiles":{"openrouter":{"baseURL":"http://host.local:11434","model":"local","fallbackModel":""}}}"#.utf8)
+    let defaults = UserDefaults.standard
+    let key = "wpa_agent_config_v1"
+    let original = defaults.data(forKey: key)
+    defer { defaults.set(original, forKey: key) }
+    defaults.set(legacy, forKey: key)
+    AgentKeychainStore.keys["apikey.openai"] = "existing"
+    let store = AgentConfigStore()
+    precondition(store.currentAPIKey == "existing" && store.config.model == "old")
+    store.selectPreset(.openrouter)
+    precondition(store.config.model == "local" && store.currentAPIKey.isEmpty)
+    precondition(store.hasValidConfiguration, "Local servers must not require a key")
+    precondition(store.config.effort == .medium)
+    store.config.effort = .low
+    store.config.replaceCatalog([AgentCatalogModel(id: "local", levels: nil)])
+    store.selectPreset(.openai)
+    precondition(store.config.effort == .medium && store.config.catalog.isEmpty)
+    precondition(store.currentAPIKey == "existing" && store.config.fallbackModel == "backup")
+    store.config.effort = .high
+    store.config.temperature = 0.2
+    let reloaded = AgentConfigStore()
+    precondition(reloaded.config.effort == .high && reloaded.config.model == "old")
+    reloaded.selectPreset(.openrouter)
+    precondition(reloaded.config.effort == .low && reloaded.config.catalog.first?.id == "local")
+    reloaded.config.baseURL = "https://example.org/api/v1/chat/completions/?ver=2"
+    let url = try reloaded.config.modelsURL()
+    precondition(url.absoluteString == "https://example.org/api/v1/models?ver=2")
+    precondition(reloaded.config.catalog.isEmpty)
+    let list = try AgentCatalogModel.parse(Data(#"{"data":[{"id":"alias","effort":{"supported_levels":["low","high","max"]}}]}"#.utf8))
+    reloaded.config.replaceCatalog(list)
+    reloaded.config.effort = .medium
+    precondition(reloaded.config.requestOptions(for: "alias").effort == "high")
+    reloaded.updateAPIKey("new")
+    precondition(reloaded.config.catalog.isEmpty)
+    reloaded.selectPreset(.custom)
+    reloaded.config.baseURL = "proxy.test"
+    reloaded.config.model = "gpt-5"
+    precondition(!reloaded.hasValidConfiguration)
+    precondition(reloaded.config.requestOptions(for: "gpt-5").temperature == nil)
+    precondition(reloaded.config.requestOptions(for: "gpt-4o-mini").effort == nil)
+    var options = reloaded.config.requestOptions(for: "gpt-5")
+    precondition(!options.downgrade(status: 429, message: "unsupported reasoning_effort"))
+    precondition(!options.downgrade(status: 400, message: "invalid model"))
+    let failure = AgentLLMErrorParser.parseEmbeddedError(errorObject: ["status_code": "422", "message": "unknown reasoning_effort"])
+    precondition(options.downgrade(status: failure.statusCode, message: failure.parameterError))
+    precondition(!options.downgrade(status: failure.statusCode, message: failure.parameterError))
+}
+
+func checkNetwork() async throws {
+    var config = AgentConfig()
+    config.preset = .openrouter
+    config.model = "local"
+    config.baseURL = "http://127.0.0.1:TEST_PORT"
+    config.streamEnabled = false
+    let models = try await config.loadModels(key: "")
+    precondition(models.map(\.id) == ["local"])
+    let client = AgentLLMClient()
+    for _ in 0..<2 { _ = try await client.testConnection(config: config, apiKey: "") }
+    config.model = "missing"
+    config.fallbackModel = "deepseek-flash"
+    config.effort = .high
+    let tool = AgentToolDefinition(name: "lookup", displayName: "lookup", description: "lookup",
+                                   parametersSchema: .object([:]), effect: .readOnly)
+    let call = AgentToolCall(id: "call", name: "lookup", arguments: "{}")
+    let messages = [AgentMessage(role: .assistant, content: "", reasoning: "history", toolCalls: [call]),
+                    AgentMessage(role: .tool, content: "ok", toolCallId: "call")]
+    let result = try await client.complete(messages: messages, systemPrompt: "", config: config, apiKey: "test",
+                                           toolsSnapshot: AgentToolRegistrySnapshot(definitions: [tool], toolsByName: [:]),
+                                           onDelta: { _ in })
+    precondition(result.modelUsed == "deepseek-flash")
+}
+try await checkProfiles()
+try await checkNetwork()

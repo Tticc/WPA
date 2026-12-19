@@ -93,35 +93,42 @@ final class AgentLLMClient: @unchecked Sendable {
         session.invalidateAndCancel()
     }
 
+    // 设置页和对话使用不同的 client；只在内存中共享被拒绝的参数名，不保留 API Key 或报错正文。
+    private struct OptionCacheKey: Hashable {
+        let endpoint: URL
+        let model: String
+        let preset: AgentProviderPreset
+        let revision: UUID?
+        let effort: AgentEffort
+    }
+
+    private actor OptionCache {
+        private var entries: [OptionCacheKey: Set<String>] = [:]
+
+        func disabled(for key: OptionCacheKey) -> Set<String> { entries[key] ?? [] }
+
+        func record(_ disabled: Set<String>, for key: OptionCacheKey) {
+            if entries.count >= 64, entries[key] == nil, let old = entries.keys.first {
+                entries.removeValue(forKey: old)
+            }
+            entries[key, default: []].formUnion(disabled)
+        }
+    }
+
+    private static let optionCache = OptionCache()
+
     func testConnection(config: AgentConfig, apiKey: String) async throws -> (model: String, latencyMs: Int) {
-        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedKey.isEmpty else { throw AgentLLMError.missingAPIKey }
-        let model = config.trimmedModel
-        guard !model.isEmpty else { throw AgentLLMError.missingModel }
-        let endpoint = try resolveEndpoint(config: config)
-
-        let body: [String: Any] = [
-            "model": model,
-            "messages": [
-                ["role": "user", "content": "Reply with OK."]
-            ],
-            "max_tokens": 8,
-            "stream": false
-        ]
-
-        let req = try buildRequest(url: endpoint, apiKey: trimmedKey, body: body, timeout: 20)
+        var probe = config
+        probe.fallbackModel = ""
+        probe.streamEnabled = false
         let start = Date()
-        let (data, resp) = try await session.data(for: req)
-        let latencyMs = max(1, Int(Date().timeIntervalSince(start) * 1000))
-
-        guard let http = resp as? HTTPURLResponse else {
-            throw AgentLLMError.malformedResponse("无效的 HTTP 响应")
-        }
-        guard (200...299).contains(http.statusCode) else {
-            throw Self.httpError(http, data: data, requestedModel: model)
-        }
-        let parsed = try parseNonStreamingResponse(data: data, requestedModel: model)
-        return (parsed.modelUsed, latencyMs)
+        let result = try await request(
+            messages: [AgentMessage(role: .user, content: "Reply with OK.")],
+            systemPrompt: "", config: probe, apiKey: apiKey,
+            toolsSnapshot: AgentToolRegistrySnapshot(definitions: [], toolsByName: [:]),
+            timeout: 20, maxAttempts: 1, onDelta: { _ in }
+        )
+        return (result.modelUsed, max(1, Int(Date().timeIntervalSince(start) * 1000)))
     }
 
     func complete(
@@ -132,8 +139,24 @@ final class AgentLLMClient: @unchecked Sendable {
         toolsSnapshot: AgentToolRegistrySnapshot,
         onDelta: @MainActor @Sendable (AgentLLMStreamDelta) -> Void
     ) async throws -> AgentLLMCompletionResult {
+        try await request(
+            messages: messages, systemPrompt: systemPrompt, config: config, apiKey: apiKey,
+            toolsSnapshot: toolsSnapshot, timeout: 60, maxAttempts: 3, onDelta: onDelta
+        )
+    }
+
+    private func request(
+        messages: [AgentMessage],
+        systemPrompt: String,
+        config: AgentConfig,
+        apiKey: String,
+        toolsSnapshot: AgentToolRegistrySnapshot,
+        timeout: TimeInterval,
+        maxAttempts: Int,
+        onDelta: @MainActor @Sendable (AgentLLMStreamDelta) -> Void
+    ) async throws -> AgentLLMCompletionResult {
         let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedKey.isEmpty else { throw AgentLLMError.missingAPIKey }
+        guard !config.preset.requiresAPIKey || !trimmedKey.isEmpty else { throw AgentLLMError.missingAPIKey }
         let primaryModel = config.trimmedModel
         guard !primaryModel.isEmpty else { throw AgentLLMError.missingModel }
 
@@ -148,10 +171,14 @@ final class AgentLLMClient: @unchecked Sendable {
             candidateModels.append(fallback)
         }
 
-        var lastError: Error?
         for (modelIdx, modelName) in candidateModels.enumerated() {
-            let maxAttempts = 3
-            for attempt in 1...maxAttempts {
+            let key = OptionCacheKey(endpoint: endpoint, model: modelName, preset: config.preset,
+                                     revision: config.catalogRevision, effort: config.effort)
+            var options = config.requestOptions(for: modelName)
+            let cached = await Self.optionCache.disabled(for: key)
+            options.disabled.formUnion(cached)
+            var attempt = 1
+            while true {
                 try Task.checkCancellation()
 
                 do {
@@ -159,10 +186,11 @@ final class AgentLLMClient: @unchecked Sendable {
                         model: modelName,
                         messages: messages,
                         systemPrompt: systemPrompt,
-                        config: config,
-                        toolsSnapshot: toolsSnapshot
+                        stream: config.streamEnabled,
+                        toolsSnapshot: toolsSnapshot,
+                        options: options
                     )
-                    let req = try buildRequest(url: endpoint, apiKey: trimmedKey, body: payload, timeout: 60)
+                    let req = try buildRequest(url: endpoint, apiKey: trimmedKey, body: payload, timeout: timeout)
 
                     if config.streamEnabled {
                         return try await performStreamingRequest(
@@ -200,9 +228,19 @@ final class AgentLLMClient: @unchecked Sendable {
                     if Self.isCancellationURLError(error) {
                         throw CancellationError()
                     }
-                    lastError = error
+                    try Task.checkCancellation()
+                    // 只对确实移除了新字段的请求重试，不消耗网络重试次数；流中途失败不会进入此分支。
+                    if let failure = error as? AgentLLMHTTPFailure, !failure.isQuotaExhausted {
+                        let previous = options.disabled
+                        if options.downgrade(status: failure.statusCode, message: failure.parameterError),
+                           options.disabled.isStrictSuperset(of: previous) {
+                            await Self.optionCache.record(options.disabled.subtracting(previous), for: key)
+                            continue
+                        }
+                    }
                     if attempt < maxAttempts && Self.isRetryableError(error) {
                         let delay = Self.retryDelay(for: error, attempt: attempt)
+                        attempt += 1
                         try await Task.sleep(for: .seconds(delay))
                         continue
                     }
@@ -215,7 +253,7 @@ final class AgentLLMClient: @unchecked Sendable {
             }
         }
 
-        throw lastError ?? AgentLLMError.emptyResponse
+        throw AgentLLMError.emptyResponse
     }
 
     // MARK: - 请求构造
@@ -234,7 +272,7 @@ final class AgentLLMClient: @unchecked Sendable {
         req.timeoutInterval = timeout
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
-        req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        if !apiKey.isEmpty { req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization") }
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         return req
     }
@@ -243,8 +281,9 @@ final class AgentLLMClient: @unchecked Sendable {
         model: String,
         messages: [AgentMessage],
         systemPrompt: String,
-        config: AgentConfig,
-        toolsSnapshot: AgentToolRegistrySnapshot
+        stream: Bool,
+        toolsSnapshot: AgentToolRegistrySnapshot,
+        options: AgentRequestOptions
     ) -> [String: Any] {
         var wireMessages: [[String: Any]] = []
 
@@ -263,8 +302,12 @@ final class AgentLLMClient: @unchecked Sendable {
             case .user:
                 wireMessages.append(["role": "user", "content": msg.content])
             case .assistant:
+                var assistant: [String: Any] = ["role": "assistant", "content": msg.content]
+                if options.replayReasoning, !toolsSnapshot.isEmpty, !msg.reasoning.isEmpty {
+                    assistant["reasoning_content"] = msg.reasoning
+                }
                 if !msg.toolCalls.isEmpty {
-                    let callsPayload: [[String: Any]] = msg.toolCalls.map { tc in
+                    assistant["tool_calls"] = msg.toolCalls.map { tc in
                         [
                             "id": tc.id,
                             "type": "function",
@@ -274,14 +317,8 @@ final class AgentLLMClient: @unchecked Sendable {
                             ]
                         ]
                     }
-                    wireMessages.append([
-                        "role": "assistant",
-                        "content": msg.content,
-                        "tool_calls": callsPayload
-                    ])
-                } else {
-                    wireMessages.append(["role": "assistant", "content": msg.content])
                 }
+                wireMessages.append(assistant)
             case .tool:
                 wireMessages.append([
                     "role": "tool",
@@ -294,9 +331,9 @@ final class AgentLLMClient: @unchecked Sendable {
         var payload: [String: Any] = [
             "model": model,
             "messages": wireMessages,
-            "temperature": config.temperature,
-            "stream": config.streamEnabled
+            "stream": stream
         ]
+        payload.merge(options.fields) { _, option in option }
 
         if !toolsSnapshot.isEmpty {
             payload["tools"] = toolsSnapshot.openAIToolsPayload()

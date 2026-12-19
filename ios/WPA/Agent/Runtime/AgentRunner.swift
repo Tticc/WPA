@@ -93,7 +93,7 @@ final class AgentRunner: ObservableObject {
 
     private func validate(_ configStore: AgentConfigStore) -> Bool {
         guard configStore.hasValidConfiguration else {
-            bannerError = "请先在 Agent 设置中填写 Base URL、模型名称与 API Key"
+            bannerError = "请先在 Agent 设置中填写 Base URL、模型名称与 API Key（本地模型可免密）"
             return false
         }
         return true

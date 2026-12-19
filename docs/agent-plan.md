@@ -114,7 +114,9 @@ ios/WPA/
 ## 五、UI 状态设计
 
 遵循 `AppTheme`（海盐青柠淡底 + 极简黑字）：
-- **未配置 Key 引导态**：未完成 Base URL / 模型 / API Key 配置且会话为空时，引导一键打开独立设置页。
+- **未配置引导态**：未完成 Base URL / 模型 / API Key 配置且会话为空时，引导打开设置页。本地模型可不填 Key，此时不发送 Authorization。
+- **模型选择**：CPA、本地模型继续使用 `openai`、`openrouter` 的配置和 Keychain 账号。首次点「选择」请求 Chat Completions 同目录下的 `GET /models`；缓存模型 ID 和可选的 `effort.supported_levels`，刷新失败保留上次列表，换地址或 Key 后失效。手填与列表独立，不自动替换原模型。
+- **思考强度**：每套预设默认中。主备模型分别适配 `reasoning_effort`，优先采用接口声明的档位，通常为 low / medium / high；[DeepSeek 思考模式](https://api-docs.deepseek.com/zh-cn/guides/thinking_mode/) 使用 low / high / max，省略温度并在携带工具时回传历史 `reasoning_content`。已知非推理模型不传强度，其他兼容接口明确拒绝参数（400/422）时移除对应字段再试；已输出的流不重放。代理静默忽略参数时客户端不能验证实际强度。
 - **欢迎空态**：展示「端侧独立 Agent · 已就绪」淡柠黄徽章与 3 个快捷提问胶囊。
 - **对话主态**：用户深色/浅青右侧气泡 + 助手透亮白卡（支持 Markdown 标题/引用/缩进与任务列表/GFM 原生 `Grid` 表格、轻量 LaTeX 行内/块级公式与 `\boxed{}` 徽章高亮、推理过程折叠区、代码块复制、流式光标、重试与复制）；工具列表非空时自动展示工具执行轨迹与权限审批卡片。
 - **语音听写态**：输入栏提供麦克风按钮，采用双引擎架构：iOS 26+ 在本地模型就绪时优先走 `SpeechAnalyzer` + `SpeechTranscriber`（未就绪则后台预热下载并无感回退），iOS 17–25 及回退路径使用分段累加加固的 `SFSpeechRecognizer`（`taskHint = .dictation` + 空串拦截 + 停顿重置固化，防止长语音仅剩最后一句）；录音期间展开海盐青柠呼吸状态条、实时音量波形、计时与「取消 / 完成」控制，支持录音中直接发送，并在权限被拒时引导一键前往系统设置；切 Tab、切会话、打开弹窗或退后台时自动停止采集并释放 `AVAudioSession`。

@@ -14,7 +14,8 @@ struct AgentSettingsView: View {
     @State private var showAPIKey: Bool = false
     @State private var tavilyKeyInput: String = ""
     @State private var showTavilyKey: Bool = false
-    @State private var isTesting: Bool = false
+    @State private var editingModel: AgentModelSlot?
+    @State private var connectionTest: Task<Void, Never>?
     @State private var testResultText: String = ""
     @State private var testSucceeded: Bool = false
     @State private var showPromptPreview: Bool = false
@@ -34,7 +35,8 @@ struct AgentSettingsView: View {
                             Button {
                                 configStore.selectPreset(preset)
                                 apiKeyInput = configStore.currentAPIKey
-                                testResultText = ""
+                                showAPIKey = false
+                                resetConnectionTest()
                             } label: {
                                 Text(preset.displayName)
                                     .font(.caption.weight(selected ? .semibold : .regular))
@@ -65,7 +67,7 @@ struct AgentSettingsView: View {
 
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
-                            Text("API Key")
+                            Text(configStore.config.preset.requiresAPIKey ? "API Key" : "API Key（可选）")
                                 .font(.caption)
                                 .foregroundStyle(AppTheme.secondaryText)
                             Spacer()
@@ -99,28 +101,20 @@ struct AgentSettingsView: View {
                         }
                     }
 
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("主模型")
-                            .font(.caption)
-                            .foregroundStyle(AppTheme.secondaryText)
-                        TextField("如 deepseek-chat / gpt-4o-mini", text: $configStore.config.model)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .submitLabel(.done)
-                    }
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("备用模型（Fallback，可选）")
-                            .font(.caption)
-                            .foregroundStyle(AppTheme.secondaryText)
-                        TextField("主模型失败时自动切换", text: $configStore.config.fallbackModel)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .submitLabel(.done)
+                    modelRow(.primary, text: $configStore.config.model)
+                    modelRow(.fallback, text: $configStore.config.fallbackModel)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("思考强度")
+                        Picker("思考强度", selection: $configStore.config.effort) {
+                            ForEach(AgentEffort.allCases, id: \.self) { Text($0.label).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                        Text("按供应商保存。实际档位以模型支持为准，不支持时使用模型默认行为。")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
 
                     Button {
-                        Task { await runConnectionTest() }
+                        connectionTest = Task { await runConnectionTest() }
                     } label: {
                         HStack {
                             Text("测试接口连通性")
@@ -354,6 +348,11 @@ struct AgentSettingsView: View {
                     }
                 }
             }
+            .sheet(item: $editingModel) { slot in
+                AgentModelPicker(store: configStore, slot: slot)
+            }
+            .onDisappear { resetConnectionTest() }
+            .onChange(of: configStore.config.currentProfile) { _, _ in resetConnectionTest() }
             .onAppear {
                 apiKeyInput = configStore.currentAPIKey
                 tavilyKeyInput = configStore.tavilyAPIKey
@@ -421,19 +420,49 @@ struct AgentSettingsView: View {
         )
     }
 
-    private func runConnectionTest() async {
-        isTesting = true
+    private func modelRow(_ slot: AgentModelSlot, text: Binding<String>) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(slot.rawValue).font(.caption).foregroundStyle(AppTheme.secondaryText)
+                TextField(slot == .primary ? "选择或输入模型 ID" : "可选，主模型失败时切换", text: text)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.done)
+            }
+            Button {
+                dismissKeyboard()
+                editingModel = slot
+            } label: {
+                Label("选择", systemImage: "chevron.down.circle")
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("选择\(slot.rawValue)")
+        }
+    }
+
+    private var isTesting: Bool { connectionTest != nil }
+
+    private func resetConnectionTest() {
+        connectionTest?.cancel()
+        connectionTest = nil
         testResultText = ""
-        defer { isTesting = false }
+    }
+
+    @MainActor private func runConnectionTest() async {
+        guard !Task.isCancelled else { return }
+        testResultText = ""
+        defer { if !Task.isCancelled { connectionTest = nil } }
 
         do {
             let res = try await llmClient.testConnection(
                 config: configStore.config,
                 apiKey: apiKeyInput
             )
+            guard !Task.isCancelled else { return }
             testSucceeded = true
             testResultText = "✓ \(res.model) · \(res.latencyMs)ms"
         } catch {
+            guard !Task.isCancelled else { return }
             testSucceeded = false
             testResultText = error.localizedDescription
         }

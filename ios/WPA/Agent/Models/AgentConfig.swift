@@ -8,41 +8,22 @@ enum AgentProviderPreset: String, CaseIterable, Codable, Identifiable, Sendable 
 
     var id: String { rawValue }
 
+    // rawValue 同时是旧配置和 Keychain 的索引，改名只改显示层。
+    var requiresAPIKey: Bool { self != .openrouter }
+
     var displayName: String {
         switch self {
-        case .openai: return "OpenAI"
+        case .openai: return "CPA"
         case .deepseek: return "DeepSeek"
-        case .openrouter: return "OpenRouter"
+        case .openrouter: return "本地模型"
         case .custom: return "自定义"
         }
     }
 
-    var defaultBaseURL: String {
-        switch self {
-        case .openai: return "https://api.openai.com/v1"
-        case .deepseek: return "https://api.deepseek.com/v1"
-        case .openrouter: return "https://openrouter.ai/api/v1"
-        case .custom: return ""
-        }
-    }
-
-    var defaultModel: String {
-        switch self {
-        case .openai: return "gpt-4o-mini"
-        case .deepseek: return "deepseek-chat"
-        case .openrouter: return "openai/gpt-4o-mini"
-        case .custom: return ""
-        }
-    }
-
-    var defaultFallbackModel: String {
-        switch self {
-        case .openai: return "gpt-4o"
-        case .deepseek: return "deepseek-reasoner"
-        case .openrouter: return ""
-        case .custom: return ""
-        }
-    }
+    // 未配置的代理和本地槽位不预填第三方地址。已有地址、主备模型优先从 profile 恢复。
+    var defaultBaseURL: String { self == .deepseek ? "https://api.deepseek.com/v1" : "" }
+    var defaultModel: String { self == .deepseek ? "deepseek-chat" : "" }
+    var defaultFallbackModel: String { self == .deepseek ? "deepseek-reasoner" : "" }
 }
 
 enum AgentConfigError: LocalizedError {
@@ -63,6 +44,9 @@ struct AgentProviderProfile: Codable, Equatable, Sendable {
     var baseURL: String
     var model: String
     var fallbackModel: String
+    var effort: AgentEffort?
+    var catalog: [AgentCatalogModel]?
+    var catalogRevision: UUID?
 }
 
 struct AgentSystemPromptTemplate: Identifiable, Equatable, Sendable {
@@ -130,6 +114,33 @@ struct AgentConfig: Codable, Equatable, Sendable {
     var model: String = AgentProviderPreset.deepseek.defaultModel
     var fallbackModel: String = AgentProviderPreset.deepseek.defaultFallbackModel
     var profiles: [String: AgentProviderProfile] = [:]
+    var effort: AgentEffort {
+        get { profiles[preset.rawValue]?.effort ?? .medium }
+        set {
+            var profile = currentProfile
+            profile.effort = newValue
+            profiles[preset.rawValue] = profile
+        }
+    }
+
+    var currentProfile: AgentProviderProfile {
+        let saved = profiles[preset.rawValue]
+        return AgentProviderProfile(
+            baseURL: baseURL, model: model, fallbackModel: fallbackModel,
+            effort: saved?.effort, catalog: saved?.catalog, catalogRevision: saved?.catalogRevision
+        )
+    }
+
+    var catalog: [AgentCatalogModel] { profiles[preset.rawValue]?.catalog ?? [] }
+    var catalogRevision: UUID? { profiles[preset.rawValue]?.catalogRevision }
+
+    mutating func replaceCatalog(_ models: [AgentCatalogModel]?) {
+        var profile = profiles[preset.rawValue] ?? currentProfile
+        profile.catalog = models
+        profile.catalogRevision = UUID()
+        profiles[preset.rawValue] = profile
+    }
+
     var temperature: Double = 0.7
     var streamEnabled: Bool = true
     var maxLoopTurns: Int = 8
@@ -224,30 +235,14 @@ struct AgentConfig: Codable, Equatable, Sendable {
         if !raw.lowercased().hasPrefix("http://") && !raw.lowercased().hasPrefix("https://") {
             raw = "https://" + raw
         }
-        while raw.hasSuffix("/") {
-            raw.removeLast()
-        }
-
-        if raw.lowercased().hasSuffix("/chat/completions") {
-            guard let url = URL(string: raw) else {
-                throw AgentConfigError.invalidBaseURL(raw)
-            }
-            return url
-        }
-
-        guard var comp = URLComponents(string: raw) else {
+        guard var comp = URLComponents(string: raw), let host = comp.host, !host.isEmpty else {
             throw AgentConfigError.invalidBaseURL(raw)
         }
-        let currentPath = comp.path
-        if currentPath.isEmpty || currentPath == "/" {
-            comp.path = "/v1/chat/completions"
-        } else {
-            var normalized = currentPath
-            while normalized.hasSuffix("/") {
-                normalized.removeLast()
-            }
-            comp.path = normalized + "/chat/completions"
-        }
+        var path = comp.percentEncodedPath
+        while path.hasSuffix("/") { path.removeLast() }
+        if path.isEmpty { path = "/v1" }
+        if !path.lowercased().hasSuffix("/chat/completions") { path += "/chat/completions" }
+        comp.percentEncodedPath = path
 
         guard let url = comp.url else {
             throw AgentConfigError.invalidBaseURL(raw)

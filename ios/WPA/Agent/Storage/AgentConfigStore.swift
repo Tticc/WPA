@@ -7,24 +7,18 @@ final class AgentConfigStore: ObservableObject {
 
     @Published var config: AgentConfig {
         didSet {
-            if !isSwitchingPreset {
-                let key = config.preset.rawValue
-                let activeProfile = AgentProviderProfile(
-                    baseURL: config.baseURL,
-                    model: config.model,
-                    fallbackModel: config.fallbackModel
-                )
-                if config.profiles[key] != activeProfile {
-                    config.profiles[key] = activeProfile
-                }
+            if config.preset == oldValue.preset && config.trimmedBaseURL != oldValue.trimmedBaseURL {
+                config.replaceCatalog(nil)
             }
+            let key = config.preset.rawValue
+            let active = config.currentProfile
+            if config.profiles[key] != active { config.profiles[key] = active }
             persistConfig()
         }
     }
 
     @Published private(set) var currentAPIKey: String = ""
     @Published private(set) var tavilyAPIKey: String = ""
-    private var isSwitchingPreset: Bool = false
 
     private static let tavilyKeyAccount = "apikey.tavily"
 
@@ -38,7 +32,7 @@ final class AgentConfigStore: ObservableObject {
     var hasValidConfiguration: Bool {
         !config.trimmedBaseURL.isEmpty
             && !config.trimmedModel.isEmpty
-            && !currentAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && (!config.preset.requiresAPIKey || !currentAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     var isTavilyReady: Bool {
@@ -48,25 +42,21 @@ final class AgentConfigStore: ObservableObject {
 
     func selectPreset(_ preset: AgentProviderPreset) {
         guard preset != config.preset else { return }
-        isSwitchingPreset = true
-        let oldKey = config.preset.rawValue
-        config.profiles[oldKey] = AgentProviderProfile(
-            baseURL: config.baseURL,
-            model: config.model,
-            fallbackModel: config.fallbackModel
-        )
-        config.preset = preset
-        let saved = config.profiles[preset.rawValue]
-        config.baseURL = saved?.baseURL ?? preset.defaultBaseURL
-        config.model = saved?.model ?? preset.defaultModel
-        config.fallbackModel = saved?.fallbackModel ?? preset.defaultFallbackModel
-        isSwitchingPreset = false
-        persistConfig()
+        var next = config
+        next.profiles[config.preset.rawValue] = config.currentProfile
+        next.preset = preset
+        let saved = next.profiles[preset.rawValue]
+        next.baseURL = saved?.baseURL ?? preset.defaultBaseURL
+        next.model = saved?.model ?? preset.defaultModel
+        next.fallbackModel = saved?.fallbackModel ?? preset.defaultFallbackModel
+        config = next
         currentAPIKey = AgentKeychainStore.read(account: Self.keyAccount(for: preset))
     }
 
     func updateAPIKey(_ newKey: String) {
         let trimmed = newKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed != currentAPIKey else { return }
+        config.replaceCatalog(nil)
         currentAPIKey = trimmed
         AgentKeychainStore.save(trimmed, account: Self.keyAccount(for: config.preset))
     }

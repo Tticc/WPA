@@ -4,6 +4,7 @@ struct AgentLLMHTTPFailure: LocalizedError, Sendable {
     let statusCode: Int
     let rawMessage: String
     let errorCode: String?
+    let parameterError: String
     let model: String?
     let isQuotaExhausted: Bool
     let resetDate: Date?
@@ -71,8 +72,11 @@ enum AgentLLMErrorParser {
         timeZone: TimeZone = .current,
         calendar: Calendar = .current
     ) -> AgentLLMHTTPFailure {
-        buildFailure(
-            statusCode: statusCode,
+        let embeddedStatus = ["status", "status_code", "code"].compactMap { key in
+            errorObject[key].flatMap { Int(String(describing: $0)) }
+        }.first { (400...599).contains($0) }
+        return buildFailure(
+            statusCode: statusCode == 200 ? (embeddedStatus ?? statusCode) : statusCode,
             headers: [:],
             root: ["error": errorObject],
             errorObj: errorObject,
@@ -147,6 +151,10 @@ enum AgentLLMErrorParser {
             statusCode: statusCode,
             rawMessage: rawMessage,
             errorCode: errorCode,
+            parameterError: [rawMessage, errorCode, nonEmptyString(errorObj?["param"]), nonEmptyString(root?["error"]),
+                             (root?["detail"] as? [[String: Any]])?.first?["msg"] as? String,
+                             ((root?["detail"] as? [[String: Any]])?.first?["loc"] as? [String])?.last]
+                .compactMap { $0 }.joined(separator: " "),
             model: resolvedModel,
             isQuotaExhausted: isQuotaExhausted,
             resetDate: reset?.date,
