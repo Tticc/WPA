@@ -131,7 +131,7 @@ struct AgentSettingsView: View {
                                 Text(testResultText)
                                     .font(.caption)
                                     .foregroundStyle(testSucceeded ? AppTheme.positiveText : .red)
-                                    .lineLimit(2)
+                                    .lineLimit(3)
                                     .multilineTextAlignment(.trailing)
                             }
                         }

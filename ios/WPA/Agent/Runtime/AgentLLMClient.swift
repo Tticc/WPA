@@ -118,7 +118,7 @@ final class AgentLLMClient: @unchecked Sendable {
             throw AgentLLMError.malformedResponse("无效的 HTTP 响应")
         }
         guard (200...299).contains(http.statusCode) else {
-            throw AgentLLMError.httpError(http.statusCode, Self.extractErrorMessage(from: data))
+            throw Self.httpError(http, data: data, requestedModel: model)
         }
         let parsed = try parseNonStreamingResponse(data: data, requestedModel: model)
         return (parsed.modelUsed, latencyMs)
@@ -178,15 +178,7 @@ final class AgentLLMClient: @unchecked Sendable {
                             throw AgentLLMError.malformedResponse("无效的 HTTP 响应")
                         }
                         guard (200...299).contains(http.statusCode) else {
-                            let msg = Self.extractErrorMessage(from: data)
-                            let retryAfter = Self.parseRetryAfter(from: http)
-                            if attempt < maxAttempts && Self.isRetryableStatus(http.statusCode) {
-                                lastError = AgentLLMError.httpError(http.statusCode, msg)
-                                let delay = retryAfter ?? Self.backoffSeconds(attempt: attempt)
-                                try await Task.sleep(for: .seconds(delay))
-                                continue
-                            }
-                            throw AgentLLMError.httpError(http.statusCode, msg)
+                            throw Self.httpError(http, data: data, requestedModel: modelName)
                         }
                         let result = try parseNonStreamingResponse(data: data, requestedModel: modelName)
                         if !result.reasoning.isEmpty || !result.content.isEmpty {
@@ -342,9 +334,7 @@ final class AgentLLMClient: @unchecked Sendable {
                 errorBytes.append(byte)
                 if errorBytes.count >= 8192 { break }
             }
-            let msg = Self.extractErrorMessage(from: errorBytes)
-            let retryAfter = Self.parseRetryAfter(from: http)
-            throw RetryableHTTPError(statusCode: http.statusCode, message: msg, retryAfter: retryAfter)
+            throw Self.httpError(http, data: errorBytes, requestedModel: requestedModel)
         }
 
         var fullContent = ""
@@ -369,8 +359,11 @@ final class AgentLLMClient: @unchecked Sendable {
                 }
 
                 if let errObj = json["error"] as? [String: Any] {
-                    let errMsg = (errObj["message"] as? String) ?? "流式响应返回错误"
-                    throw AgentLLMError.httpError(200, errMsg)
+                    throw AgentLLMErrorParser.parseEmbeddedError(
+                        statusCode: 200,
+                        errorObject: errObj,
+                        requestedModel: requestedModel
+                    )
                 }
 
                 if let m = json["model"] as? String, !m.isEmpty {
@@ -467,8 +460,11 @@ final class AgentLLMClient: @unchecked Sendable {
             throw AgentLLMError.malformedResponse("响应不是有效 JSON")
         }
         if let errObj = root["error"] as? [String: Any] {
-            let errMsg = (errObj["message"] as? String) ?? "接口返回错误"
-            throw AgentLLMError.httpError(200, errMsg)
+            throw AgentLLMErrorParser.parseEmbeddedError(
+                statusCode: 200,
+                errorObject: errObj,
+                requestedModel: requestedModel
+            )
         }
         guard let choices = root["choices"] as? [[String: Any]],
               let first = choices.first,
@@ -511,14 +507,25 @@ final class AgentLLMClient: @unchecked Sendable {
 
     // MARK: - 错误提取与退避策略
 
-    private struct RetryableHTTPError: LocalizedError {
-        let statusCode: Int
-        let message: String
-        let retryAfter: Double?
-
-        var errorDescription: String? {
-            AgentLLMError.httpError(statusCode, message).errorDescription
+    private static func responseHeaders(from response: HTTPURLResponse) -> [String: String] {
+        var headers: [String: String] = [:]
+        for (key, value) in response.allHeaderFields {
+            headers[String(describing: key)] = String(describing: value)
         }
+        return headers
+    }
+
+    private static func httpError(
+        _ http: HTTPURLResponse,
+        data: Data,
+        requestedModel: String? = nil
+    ) -> AgentLLMHTTPFailure {
+        AgentLLMErrorParser.parse(
+            statusCode: http.statusCode,
+            headers: responseHeaders(from: http),
+            data: data,
+            requestedModel: requestedModel
+        )
     }
 
     private static func parseUsage(_ obj: [String: Any]) -> AgentTokenUsage? {
@@ -529,30 +536,9 @@ final class AgentLLMClient: @unchecked Sendable {
         return AgentTokenUsage(promptTokens: prompt, completionTokens: completion, totalTokens: total)
     }
 
-    private static func extractErrorMessage(from data: Data) -> String {
-        if let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            if let err = root["error"] as? [String: Any],
-               let msg = err["message"] as? String, !msg.isEmpty {
-                return msg
-            }
-            if let msg = root["message"] as? String, !msg.isEmpty {
-                return msg
-            }
-        }
-        let raw = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if raw.count > 160 {
-            return String(raw.prefix(160)) + "…"
-        }
-        return raw
-    }
-
-    private static func isRetryableStatus(_ code: Int) -> Bool {
-        code == 429 || code == 502 || code == 503 || code == 504 || code == 529
-    }
-
     private static func isRetryableError(_ error: Error) -> Bool {
-        if let retryErr = error as? RetryableHTTPError {
-            return isRetryableStatus(retryErr.statusCode)
+        if let failure = error as? AgentLLMHTTPFailure {
+            return failure.shouldRetry
         }
         let nsErr = error as NSError
         guard nsErr.domain == NSURLErrorDomain else { return false }
@@ -569,20 +555,12 @@ final class AgentLLMClient: @unchecked Sendable {
         return nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled
     }
 
-    private static func parseRetryAfter(from response: HTTPURLResponse) -> Double? {
-        guard let raw = response.value(forHTTPHeaderField: "Retry-After")?.trimmingCharacters(in: .whitespacesAndNewlines),
-              let seconds = Double(raw), seconds > 0 else {
-            return nil
-        }
-        return min(max(seconds, 1.0), 15.0)
-    }
-
     private static func backoffSeconds(attempt: Int) -> Double {
         attempt <= 1 ? 1.0 : 2.5
     }
 
     private static func retryDelay(for error: Error, attempt: Int) -> Double {
-        if let retryErr = error as? RetryableHTTPError, let explicit = retryErr.retryAfter {
+        if let failure = error as? AgentLLMHTTPFailure, let explicit = failure.retryDelaySeconds {
             return explicit
         }
         return backoffSeconds(attempt: attempt)
