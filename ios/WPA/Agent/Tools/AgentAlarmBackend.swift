@@ -41,9 +41,21 @@ final class SystemAgentAlarmBackend: AgentAlarmBackend, @unchecked Sendable {
         #if canImport(AlarmKit)
         if #available(iOS 26.0, *) {
             try await ensureAuthorized()
-            let alert = AlarmPresentation.Alert(
-                title: LocalizedStringResource(stringLiteral: request.label)
-            )
+            let alert: AlarmPresentation.Alert
+            if #available(iOS 26.1, *) {
+                alert = AlarmPresentation.Alert(
+                    title: LocalizedStringResource(stringLiteral: request.label)
+                )
+            } else {
+                alert = AlarmPresentation.Alert(
+                    title: LocalizedStringResource(stringLiteral: request.label),
+                    stopButton: AlarmButton(
+                        text: "停止",
+                        textColor: .white,
+                        systemImageName: "stop.fill"
+                    )
+                )
+            }
             let presentation = AlarmPresentation(alert: alert)
             let attributes = AlarmAttributes<AgentAlarmKitMetadata>(
                 presentation: presentation,
