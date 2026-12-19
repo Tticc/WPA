@@ -65,3 +65,14 @@ class AgentRunnerTests(unittest.TestCase):
         body = body.replace("import Foundation", "")
         program = "import Foundation\n" + body
         subprocess.run(["swift", "-swift-version", "5", "-"], input=program.encode(), check=True, timeout=90)
+
+    @unittest.skipUnless(shutil.which("swift"), "Swift interpreter unavailable")
+    def test_voice_transcript_accumulator(self):
+        sources = [
+            AGENT / "Runtime" / "AgentVoiceTranscriptAccumulator.swift",
+            HERE / "agent_voice_accumulator_tests.swift",
+        ]
+        body = "\n".join(path.read_text(encoding="utf-8") for path in sources)
+        body = body.replace("import Foundation", "")
+        program = "import Foundation\n" + body
+        subprocess.run(["swift", "-swift-version", "5", "-"], input=program.encode(), check=True, timeout=90)

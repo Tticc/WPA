@@ -4,27 +4,6 @@ import Speech
 import SwiftUI
 import UIKit
 
-enum AgentVoiceTranscriptComposer {
-    /// 将本次听写结果安全拼接到原有输入框文本之后，保留原有草稿内容。
-    static func merge(prefix: String, transcript: String) -> String {
-        let spoken = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !spoken.isEmpty else { return prefix }
-        guard !prefix.isEmpty else { return spoken }
-
-        if let last = prefix.last,
-           let first = spoken.first,
-           !last.isWhitespace,
-           !last.isNewline,
-           last.isASCII,
-           first.isASCII,
-           (last.isLetter || last.isNumber),
-           (first.isLetter || first.isNumber) {
-            return prefix + " " + spoken
-        }
-        return prefix + spoken
-    }
-}
-
 struct AgentVoicePermissionIssue: Equatable {
     let message: String
     let canOpenSettings: Bool
@@ -37,141 +16,15 @@ enum AgentVoiceInputPhase: Equatable {
     case finalizing
 }
 
-private final class NotificationObserverBag: @unchecked Sendable {
+private final class CallbackSequenceCounter: @unchecked Sendable {
     private let lock = NSLock()
-    private var tokens: [NSObjectProtocol] = []
+    private var current: UInt64 = 0
 
-    func add(_ token: NSObjectProtocol) {
+    func next() -> UInt64 {
         lock.lock()
-        tokens.append(token)
-        lock.unlock()
-    }
-
-    deinit {
-        lock.lock()
-        let current = tokens
-        tokens.removeAll()
-        lock.unlock()
-        for token in current {
-            NotificationCenter.default.removeObserver(token)
-        }
-    }
-}
-
-private final class AgentVoiceAudioCapture: @unchecked Sendable {
-    enum CaptureError: LocalizedError {
-        case invalidInputFormat
-
-        var errorDescription: String? {
-            switch self {
-            case .invalidInputFormat:
-                return "当前音频输入格式不可用，请检查麦克风或连接设备"
-            }
-        }
-    }
-
-    private let lock = NSLock()
-    private var engine: AVAudioEngine?
-    private var hasInstalledTap = false
-    private var activeRequest: SFSpeechAudioBufferRecognitionRequest?
-    private var lastLevelEmitTime: CFAbsoluteTime = 0
-
-    func start(
-        request: SFSpeechAudioBufferRecognitionRequest,
-        onAudioLevel: @escaping @Sendable (Float) -> Void
-    ) throws {
-        stop()
-
-        let audioEngine = AVAudioEngine()
-        let inputNode = audioEngine.inputNode
-        let format = inputNode.outputFormat(forBus: 0)
-        guard format.sampleRate > 0, format.channelCount > 0 else {
-            throw CaptureError.invalidInputFormat
-        }
-
-        lock.lock()
-        engine = audioEngine
-        activeRequest = request
-        lastLevelEmitTime = 0
-        hasInstalledTap = false
-        lock.unlock()
-
-        inputNode.removeTap(onBus: 0)
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
-            guard let self else { return }
-            let now = CFAbsoluteTimeGetCurrent()
-            var targetRequest: SFSpeechAudioBufferRecognitionRequest?
-            var shouldEmitLevel = false
-
-            self.lock.lock()
-            targetRequest = self.activeRequest
-            if now - self.lastLevelEmitTime >= 0.06 {
-                self.lastLevelEmitTime = now
-                shouldEmitLevel = true
-            }
-            self.lock.unlock()
-
-            targetRequest?.append(buffer)
-            if shouldEmitLevel {
-                onAudioLevel(Self.normalizedLevel(from: buffer))
-            }
-        }
-
-        lock.lock()
-        hasInstalledTap = true
-        lock.unlock()
-
-        audioEngine.prepare()
-        do {
-            try audioEngine.start()
-        } catch {
-            stop()
-            throw error
-        }
-    }
-
-    func stop() {
-        lock.lock()
-        let currentEngine = engine
-        let hadTap = hasInstalledTap
-        engine = nil
-        hasInstalledTap = false
-        activeRequest = nil
-        lastLevelEmitTime = 0
-        lock.unlock()
-
-        guard let currentEngine else { return }
-        if hadTap {
-            currentEngine.inputNode.removeTap(onBus: 0)
-        }
-        if currentEngine.isRunning {
-            currentEngine.stop()
-        }
-        currentEngine.reset()
-    }
-
-    private static func normalizedLevel(from buffer: AVAudioPCMBuffer) -> Float {
-        guard let channelData = buffer.floatChannelData else { return 0 }
-        let frameLength = Int(buffer.frameLength)
-        guard frameLength > 0 else { return 0 }
-        let samples = channelData[0]
-        let step = max(1, frameLength / 128)
-        var sumSquares: Float = 0
-        var count = 0
-        var index = 0
-        while index < frameLength {
-            let sample = samples[index]
-            sumSquares += sample * sample
-            count += 1
-            index += step
-        }
-        guard count > 0 else { return 0 }
-        let rms = sqrtf(sumSquares / Float(count))
-        let db = 20 * log10f(max(rms, 1e-6))
-        let minDb: Float = -52
-        let maxDb: Float = -8
-        let normalized = (db - minDb) / (maxDb - minDb)
-        return min(1, max(0, normalized))
+        defer { lock.unlock() }
+        current += 1
+        return current
     }
 }
 
@@ -179,6 +32,7 @@ private final class AgentVoiceAudioCapture: @unchecked Sendable {
 final class AgentVoiceInputController: ObservableObject {
     static let waveformBarCount = 14
     private static let idleWaveformLevel: CGFloat = 0.14
+    private static let finalizeFallbackNanoseconds: UInt64 = 1_200_000_000
 
     @Published private(set) var phase: AgentVoiceInputPhase = .idle
     @Published private(set) var elapsedSeconds: Int = 0
@@ -218,9 +72,13 @@ final class AgentVoiceInputController: ObservableObject {
 
     private var sessionToken = UUID()
     private var baselinePrefixText: String = ""
+    private var accumulator = AgentVoiceTranscriptAccumulator()
+    private var lastAppliedLegacySeq: UInt64 = 0
     private var onTextChange: ((String) -> Void)?
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
+    private var modernSessionBox: AnyObject?
+    private var isUsingModernEngine = false
     private var timerTask: Task<Void, Never>?
     private var finalizeFallbackTask: Task<Void, Never>?
     private var isAudioSessionActive = false
@@ -239,10 +97,13 @@ final class AgentVoiceInputController: ObservableObject {
         let token = UUID()
         sessionToken = token
         baselinePrefixText = initialText
+        accumulator.reset()
+        lastAppliedLegacySeq = 0
         self.onTextChange = onTextChange
         liveTranscript = ""
         elapsedSeconds = 0
         isOnDeviceRecognition = false
+        isUsingModernEngine = false
         permissionIssue = nil
         errorMessage = nil
         resetWaveform()
@@ -265,12 +126,20 @@ final class AgentVoiceInputController: ObservableObject {
         phase = .finalizing
         stopTimer()
         audioCapture.stop()
-        recognitionRequest?.endAudio()
-        deactivateAudioSessionIfNeeded()
+
+        if isUsingModernEngine {
+            if #available(iOS 26.0, *), let session = modernSessionBox as? AgentModernSpeechSession {
+                Task {
+                    await session.finishGracefully()
+                }
+            }
+        } else {
+            recognitionRequest?.endAudio()
+        }
 
         finalizeFallbackTask?.cancel()
         finalizeFallbackTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 350_000_000)
+            try? await Task.sleep(nanoseconds: Self.finalizeFallbackNanoseconds)
             guard let self, !Task.isCancelled else { return }
             guard self.sessionToken == token, self.phase == .finalizing else { return }
             self.finalizeAndReturnToIdle()
@@ -293,10 +162,7 @@ final class AgentVoiceInputController: ObservableObject {
     @discardableResult
     func stopImmediatelyAndCommit() -> String {
         guard phase != .idle else { return baselinePrefixText }
-        let committed = AgentVoiceTranscriptComposer.merge(
-            prefix: baselinePrefixText,
-            transcript: liveTranscript
-        )
+        let committed = accumulator.fullText(prefix: baselinePrefixText)
         let textHandler = onTextChange
 
         sessionToken = UUID()
@@ -330,11 +196,100 @@ final class AgentVoiceInputController: ObservableObject {
         errorMessage = nil
     }
 
-    // MARK: - 内部生命周期
+    // MARK: - 双引擎启动编排
 
     private func beginSession(token: UUID) async {
-        let permitted = await ensurePermissions(token: token)
-        guard permitted, sessionToken == token, phase == .requestingPermission else { return }
+        let micPermitted = await ensureMicrophonePermission(token: token)
+        guard micPermitted, sessionToken == token, phase == .requestingPermission else { return }
+
+        if #available(iOS 26.0, *) {
+            let startedModern = await tryStartModernSession(token: token)
+            if startedModern {
+                return
+            }
+            guard sessionToken == token, phase == .requestingPermission else { return }
+        }
+
+        await startLegacySession(token: token)
+    }
+
+    @available(iOS 26.0, *)
+    private func tryStartModernSession(token: UUID) async -> Bool {
+        guard let prepared = await AgentModernSpeechSession.prepareIfReady(
+            preferredLocales: preferredLocales()
+        ) else {
+            return false
+        }
+        guard sessionToken == token, phase == .requestingPermission else { return false }
+
+        do {
+            try activateAudioSession()
+        } catch {
+            return false
+        }
+
+        let session = AgentModernSpeechSession(transcriber: prepared.transcriber)
+        let yieldBuffer: @Sendable (AVAudioPCMBuffer) -> Void
+        do {
+            yieldBuffer = try await session.start(
+                onResult: { [weak self] text, isFinal in
+                    Task { @MainActor [weak self] in
+                        self?.handleModernResult(token: token, text: text, isFinal: isFinal)
+                    }
+                },
+                onError: { [weak self] message in
+                    Task { @MainActor [weak self] in
+                        self?.handleModernError(token: token, message: message)
+                    }
+                },
+                onEnded: { [weak self] in
+                    Task { @MainActor [weak self] in
+                        self?.handleModernEnded(token: token)
+                    }
+                }
+            )
+        } catch {
+            await session.cancelImmediately()
+            deactivateAudioSessionIfNeeded()
+            accumulator.reset()
+            return false
+        }
+
+        guard sessionToken == token, phase == .requestingPermission else {
+            await session.cancelImmediately()
+            deactivateAudioSessionIfNeeded()
+            return false
+        }
+
+        modernSessionBox = session
+        do {
+            try audioCapture.start(
+                targetFormat: prepared.audioFormat,
+                onPCMBuffer: yieldBuffer,
+                onAudioLevel: { [weak self] level in
+                    Task { @MainActor [weak self] in
+                        self?.pushWaveformLevel(level, token: token)
+                    }
+                }
+            )
+        } catch {
+            modernSessionBox = nil
+            await session.cancelImmediately()
+            deactivateAudioSessionIfNeeded()
+            accumulator.reset()
+            return false
+        }
+
+        isUsingModernEngine = true
+        isOnDeviceRecognition = true
+        phase = .listening
+        startTimer(token: token)
+        return true
+    }
+
+    private func startLegacySession(token: UUID) async {
+        let speechPermitted = await ensureSpeechRecognitionPermission(token: token)
+        guard speechPermitted, sessionToken == token, phase == .requestingPermission else { return }
 
         guard let recognizer = resolveRecognizer() else {
             failSession(message: "当前系统语言暂不支持语音识别", token: token)
@@ -353,6 +308,7 @@ final class AgentVoiceInputController: ObservableObject {
         }
 
         let request = SFSpeechAudioBufferRecognitionRequest()
+        request.taskHint = .dictation
         request.shouldReportPartialResults = true
         request.addsPunctuation = true
         if recognizer.supportsOnDeviceRecognition {
@@ -362,20 +318,31 @@ final class AgentVoiceInputController: ObservableObject {
             isOnDeviceRecognition = false
         }
 
+        let seqCounter = CallbackSequenceCounter()
         recognitionRequest = request
         recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
-            let transcript = result?.bestTranscription.formattedString
-            let isFinal = result?.isFinal ?? false
+            let seq = seqCounter.next()
+            let hasResult = result != nil
+            let segments = result?.bestTranscription.segments
+            let snapshot = AgentVoiceRecognitionSnapshot(
+                transcript: result?.bestTranscription.formattedString ?? "",
+                isFinal: result?.isFinal ?? false,
+                firstSegmentTimestamp: segments?.first?.timestamp,
+                lastSegmentTimestamp: segments?.last?.timestamp,
+                firstSegmentConfidence: segments?.first?.confidence,
+                speechStartTimestamp: result?.speechRecognitionMetadata?.speechStartTimestamp
+            )
             let nsError = error as NSError?
             let domain = nsError?.domain
             let code = nsError?.code
             let description = nsError?.localizedDescription
 
             Task { @MainActor [weak self] in
-                self?.handleRecognitionCallback(
+                self?.handleLegacyCallback(
                     token: token,
-                    transcript: transcript,
-                    isFinal: isFinal,
+                    sequence: seq,
+                    hasResult: hasResult,
+                    snapshot: snapshot,
                     errorDomain: domain,
                     errorCode: code,
                     errorDescription: description
@@ -384,21 +351,30 @@ final class AgentVoiceInputController: ObservableObject {
         }
 
         do {
-            try audioCapture.start(request: request) { [weak self] level in
-                Task { @MainActor [weak self] in
-                    self?.pushWaveformLevel(level, token: token)
+            try audioCapture.start(
+                targetFormat: nil,
+                onPCMBuffer: { buffer in
+                    request.append(buffer)
+                },
+                onAudioLevel: { [weak self] level in
+                    Task { @MainActor [weak self] in
+                        self?.pushWaveformLevel(level, token: token)
+                    }
                 }
-            }
+            )
         } catch {
             failSession(message: error.localizedDescription, token: token)
             return
         }
 
+        isUsingModernEngine = false
         phase = .listening
         startTimer(token: token)
     }
 
-    private func ensurePermissions(token: UUID) async -> Bool {
+    // MARK: - 权限与 Locale
+
+    private func ensureMicrophonePermission(token: UUID) async -> Bool {
         let micGranted: Bool
         switch AVAudioApplication.shared.recordPermission {
         case .granted:
@@ -425,7 +401,10 @@ final class AgentVoiceInputController: ObservableObject {
             resetToIdle(token: token)
             return false
         }
+        return true
+    }
 
+    private func ensureSpeechRecognitionPermission(token: UUID) async -> Bool {
         let speechStatus: SFSpeechRecognizerAuthorizationStatus
         let currentSpeechStatus = SFSpeechRecognizer.authorizationStatus()
         if currentSpeechStatus == .notDetermined {
@@ -469,16 +448,27 @@ final class AgentVoiceInputController: ObservableObject {
         }
     }
 
-    private func resolveRecognizer() -> SFSpeechRecognizer? {
-        if let preferred = Locale.preferredLanguages.first,
-           let recognizer = SFSpeechRecognizer(locale: Locale(identifier: preferred)) {
-            return recognizer
+    private func preferredLocales() -> [Locale] {
+        var locales: [Locale] = []
+        if let preferred = Locale.preferredLanguages.first {
+            locales.append(Locale(identifier: preferred))
         }
-        if let zhRecognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN")) {
-            return zhRecognizer
+        locales.append(Locale(identifier: "zh-Hans-CN"))
+        locales.append(Locale(identifier: "zh-CN"))
+        locales.append(Locale.current)
+        return locales
+    }
+
+    private func resolveRecognizer() -> SFSpeechRecognizer? {
+        for locale in preferredLocales() {
+            if let recognizer = SFSpeechRecognizer(locale: locale) {
+                return recognizer
+            }
         }
         return SFSpeechRecognizer()
     }
+
+    // MARK: - 音频会话
 
     private func activateAudioSession() throws {
         let session = AVAudioSession.sharedInstance()
@@ -497,26 +487,48 @@ final class AgentVoiceInputController: ObservableObject {
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
-    private func handleRecognitionCallback(
+    // MARK: - 识别回调
+
+    private func handleModernResult(token: UUID, text: String, isFinal: Bool) {
+        guard token == sessionToken, phase != .idle else { return }
+        let combined = accumulator.ingestModern(text: text, isFinal: isFinal)
+        liveTranscript = combined
+        onTextChange?(accumulator.fullText(prefix: baselinePrefixText))
+    }
+
+    private func handleModernError(token: UUID, message: String) {
+        guard token == sessionToken, phase != .idle else { return }
+        if phase != .finalizing {
+            errorMessage = message
+        }
+        finalizeAndReturnToIdle()
+    }
+
+    private func handleModernEnded(token: UUID) {
+        guard token == sessionToken, phase != .idle else { return }
+        finalizeAndReturnToIdle()
+    }
+
+    private func handleLegacyCallback(
         token: UUID,
-        transcript: String?,
-        isFinal: Bool,
+        sequence: UInt64,
+        hasResult: Bool,
+        snapshot: AgentVoiceRecognitionSnapshot,
         errorDomain: String?,
         errorCode: Int?,
         errorDescription: String?
     ) {
-        guard token == sessionToken else { return }
+        guard token == sessionToken, phase != .idle else { return }
+        guard sequence > lastAppliedLegacySeq else { return }
+        lastAppliedLegacySeq = sequence
 
-        if let transcript {
-            liveTranscript = transcript
-            let merged = AgentVoiceTranscriptComposer.merge(
-                prefix: baselinePrefixText,
-                transcript: transcript
-            )
-            onTextChange?(merged)
+        if hasResult {
+            let combined = accumulator.ingestLegacy(snapshot)
+            liveTranscript = combined
+            onTextChange?(accumulator.fullText(prefix: baselinePrefixText))
         }
 
-        if isFinal {
+        if hasResult && snapshot.isFinal {
             finalizeAndReturnToIdle()
             return
         }
@@ -526,7 +538,7 @@ final class AgentVoiceInputController: ObservableObject {
                 if phase == .listening,
                    errorDomain == "kAFAssistantErrorDomain",
                    errorCode == 1110,
-                   liveTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                   accumulator.combinedTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     errorMessage = "未检测到语音输入"
                 }
                 finalizeAndReturnToIdle()
@@ -550,11 +562,10 @@ final class AgentVoiceInputController: ObservableObject {
         return false
     }
 
+    // MARK: - 清理与状态归位
+
     private func finalizeAndReturnToIdle() {
-        let finalText = AgentVoiceTranscriptComposer.merge(
-            prefix: baselinePrefixText,
-            transcript: liveTranscript
-        )
+        let finalText = accumulator.fullText(prefix: baselinePrefixText)
         let textHandler = onTextChange
 
         sessionToken = UUID()
@@ -591,14 +602,26 @@ final class AgentVoiceInputController: ObservableObject {
         }
         recognitionRequest = nil
         recognitionTask = nil
+
+        if let box = modernSessionBox {
+            modernSessionBox = nil
+            if #available(iOS 26.0, *), let session = box as? AgentModernSpeechSession {
+                Task {
+                    await session.cancelImmediately()
+                }
+            }
+        }
     }
 
     private func resetSessionState() {
         phase = .idle
         elapsedSeconds = 0
         isOnDeviceRecognition = false
+        isUsingModernEngine = false
         liveTranscript = ""
         baselinePrefixText = ""
+        accumulator.reset()
+        lastAppliedLegacySeq = 0
         onTextChange = nil
         resetWaveform()
     }

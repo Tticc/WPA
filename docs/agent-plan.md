@@ -77,7 +77,10 @@ ios/WPA/
 │   │   ├── AgentContextCompactor.swift   # 上下文裁剪与摘要生成
 │   │   ├── AgentLLMClient.swift          # OpenAI Chat Completions 兼容客户端（SSE + 重试 + Fallback）
 │   │   ├── AgentRunner.swift             # 核心循环状态机（@MainActor）
-│   │   └── AgentVoiceInputController.swift # 原生 Speech + AVAudioEngine 语音听写状态机
+│   │   ├── AgentModernSpeechSession.swift # iOS 26+ SpeechAnalyzer + SpeechTranscriber 封装（含资产预热）
+│   │   ├── AgentVoiceAudioCapture.swift  # AVAudioEngine 采集、电平计算、可选重采样与缓冲深拷贝
+│   │   ├── AgentVoiceInputController.swift # 双引擎语音听写编排控制器（@MainActor）
+│   │   └── AgentVoiceTranscriptAccumulator.swift # 纯 Swift 分段累加与防覆写合并器（含单测）
 │   ├── Storage/
 │   │   ├── AgentConfigStore.swift        # 配置与 Keychain 同步管理
 │   │   └── AgentSessionStore.swift       # 多会话原子写盘与索引管理
@@ -114,7 +117,7 @@ ios/WPA/
 - **未配置 Key 引导态**：未完成 Base URL / 模型 / API Key 配置且会话为空时，引导一键打开独立设置页。
 - **欢迎空态**：展示「端侧独立 Agent · 已就绪」淡柠黄徽章与 3 个快捷提问胶囊。
 - **对话主态**：用户深色/浅青右侧气泡 + 助手透亮白卡（支持 Markdown 标题/引用/缩进与任务列表/GFM 原生 `Grid` 表格、轻量 LaTeX 行内/块级公式与 `\boxed{}` 徽章高亮、推理过程折叠区、代码块复制、流式光标、重试与复制）；工具列表非空时自动展示工具执行轨迹与权限审批卡片。
-- **语音听写态**：输入栏提供麦克风按钮，支持端侧优先实时听写并安全拼接到现有文本末尾；录音期间展开海盐青柠呼吸状态条、实时音量波形、计时与「取消 / 完成」控制，支持录音中直接发送，并在权限被拒时引导一键前往系统设置；切 Tab、切会话、打开弹窗或退后台时自动停止采集并释放 `AVAudioSession`。
+- **语音听写态**：输入栏提供麦克风按钮，采用双引擎架构：iOS 26+ 在本地模型就绪时优先走 `SpeechAnalyzer` + `SpeechTranscriber`（未就绪则后台预热下载并无感回退），iOS 17–25 及回退路径使用分段累加加固的 `SFSpeechRecognizer`（`taskHint = .dictation` + 空串拦截 + 停顿重置固化，防止长语音仅剩最后一句）；录音期间展开海盐青柠呼吸状态条、实时音量波形、计时与「取消 / 完成」控制，支持录音中直接发送，并在权限被拒时引导一键前往系统设置；切 Tab、切会话、打开弹窗或退后台时自动停止采集并释放 `AVAudioSession`。
 - **历史会话抽屉 & 独立设置 Sheet**：均通过导航栏进入，完全自包含。
 
 ### 联网搜索与网页读取
