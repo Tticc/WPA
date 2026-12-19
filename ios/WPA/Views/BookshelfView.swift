@@ -22,7 +22,8 @@ struct BookshelfView: View {
     @State private var activeDestination: ReaderDestination?
     @State private var tocBook: Book?
     @State private var bookToDelete: Book?
-    @StateObject private var zlibService = ZLibraryWebService()
+    @ObservedObject var zlibService: ZLibraryWebService
+    @State private var refreshID = UUID()
 
     private var trimmedSearchQuery: String {
         searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -132,17 +133,7 @@ struct BookshelfView: View {
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
-            .background {
-                ZStack {
-                    SeaSaltBackgroundView()
-                    if !zlibService.needsUserVerification {
-                        ZLibraryWebViewHost(webView: zlibService.webView)
-                            .frame(width: 1, height: 1)
-                            .opacity(0.01)
-                            .allowsHitTesting(false)
-                    }
-                }
-            }
+            .background { SeaSaltBackgroundView() }
             .navigationTitle("小说书架")
             .scrollDismissesKeyboard(.interactively)
             .safeAreaInset(edge: .top, spacing: 0) {
@@ -205,8 +196,8 @@ struct BookshelfView: View {
                     activeDestination = ReaderDestination(book: book, chapterUrl: meta.chapterUrl)
                 }
             }
-            .sheet(isPresented: $zlibService.needsUserVerification) {
-                ZLibraryVerificationSheet(zlibService: zlibService)
+            .onChange(of: zlibService.agentImportID) { _, _ in
+                Task { await refreshBooks() }
             }
             .onChange(of: notifier.returnToBookshelfToken) { _, token in
                 if token != nil {
@@ -540,12 +531,15 @@ struct BookshelfView: View {
     }
 
     private func refreshBooks() async {
+        let id = UUID()
+        refreshID = id
         isLoading = true
-        defer { isLoading = false }
+        defer { if refreshID == id { isLoading = false } }
         var lastError: Error?
         for attempt in 0..<2 {
             do {
                 let list = try await APIClient.shared.fetchBooks(baseURL: settings.normalizedBaseURL)
+                guard refreshID == id else { return }
                 books = list
                 localStore.saveBooksSnapshot(list)
                 isOnline = true
@@ -553,6 +547,7 @@ struct BookshelfView: View {
                 await localStore.flushPendingProgress(baseURL: settings.normalizedBaseURL)
                 return
             } catch {
+                guard refreshID == id else { return }
                 lastError = error
                 if attempt == 0 && APIClient.isTransientNetworkError(error) {
                     let nsErr = error as NSError

@@ -140,7 +140,13 @@ struct AgentConfig: Codable, Equatable, Sendable {
     var tavilyEnabled: Bool = false
     var webFetchEnabled: Bool = false
     var alarmEnabled: Bool = false
+    var zLibrarySearchEnabled: Bool = false
+    var zLibraryDownloadEnabled: Bool = false
     var alwaysAllowedTools: [String] = []
+
+    var toolSwitches: [Bool] {
+        [tavilyEnabled, webFetchEnabled, alarmEnabled, zLibrarySearchEnabled, zLibraryDownloadEnabled]
+    }
 
     init() {
         self.profiles = [
@@ -184,6 +190,8 @@ struct AgentConfig: Codable, Equatable, Sendable {
         self.tavilyEnabled = try c.decodeIfPresent(Bool.self, forKey: .tavilyEnabled) ?? false
         self.webFetchEnabled = try c.decodeIfPresent(Bool.self, forKey: .webFetchEnabled) ?? false
         self.alarmEnabled = try c.decodeIfPresent(Bool.self, forKey: .alarmEnabled) ?? false
+        self.zLibrarySearchEnabled = try c.decodeIfPresent(Bool.self, forKey: .zLibrarySearchEnabled) ?? false
+        self.zLibraryDownloadEnabled = try c.decodeIfPresent(Bool.self, forKey: .zLibraryDownloadEnabled) ?? false
         self.alwaysAllowedTools = try c.decodeIfPresent([String].self, forKey: .alwaysAllowedTools) ?? []
     }
 

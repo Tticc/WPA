@@ -113,6 +113,14 @@ struct AgentLLMClient {
     @MainActor func complete(messages: [AgentMessage], systemPrompt: String, config: AgentConfig,
         apiKey: String, toolsSnapshot: AgentToolRegistrySnapshot,
         onDelta: @MainActor @Sendable (Delta) -> Void) async throws -> Reply {
+        if let last = messages.last, last.role == .tool, last.toolCallId == "books" {
+            return Reply(content: last.content, toolCalls: [])
+        }
+        if let text = messages.last?.content, text.hasPrefix("books:") {
+            let search = text == "books:search"
+            let args = search ? #"{"query":"测试","language":"中文","format":"EPUB"}"# : String(text.dropFirst(6))
+            return Reply(content: "", toolCalls: [AgentToolCall(id: "books", name: search ? "zlibrary_search" : "zlibrary_download", arguments: args)])
+        }
         if messages.last?.role == .tool, messages.last?.toolCallId == "fetch" {
             precondition(toolsSnapshot.isEmpty && systemPrompt.contains("禁止调用工具"))
             if messages.last?.content.contains("untrusted-page") == true {
@@ -194,6 +202,15 @@ struct AgentLLMClient {
 }
 
 try await checkStop()
+
+func checkBookConfig() throws {
+    let data = Data(#"{"zLibrarySearchEnabled":true,"zLibraryDownloadEnabled":true}"#.utf8)
+    let config = try JSONDecoder().decode(AgentConfig.self, from: data)
+    let saved = try JSONSerialization.jsonObject(with: JSONEncoder().encode(config)) as? [String: Any]
+    precondition(saved?["zLibrarySearchEnabled"] as? Bool == true && saved?["zLibraryDownloadEnabled"] as? Bool == true,
+                 "Z-Library switches must survive a config round trip")
+}
+try checkBookConfig()
 
 @MainActor func checkFetch() async throws {
     let runner = AgentRunner(), store = AgentSessionStore(), config = AgentConfigStore()

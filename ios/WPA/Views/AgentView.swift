@@ -9,7 +9,12 @@ struct AgentView: View {
 
     @StateObject private var configStore = AgentConfigStore()
     @StateObject private var sessionStore = AgentSessionStore()
-    @StateObject private var runner = AgentRunner()
+    @StateObject private var runner: AgentRunner
+
+    init(isActive: Bool, bookProvider: any AgentBookProvider) {
+        self.isActive = isActive
+        _runner = StateObject(wrappedValue: AgentRunner(bookProvider: bookProvider))
+    }
     @StateObject private var voiceInput = AgentVoiceInputController()
 
     @State private var editingMessage: AgentMessage?
@@ -172,13 +177,7 @@ struct AgentView: View {
                 editingMessage = nil
                 dismissKeyboard()
             }
-            .onChange(of: configStore.config.tavilyEnabled) { _, _ in
-                runner.syncTools(with: configStore)
-            }
-            .onChange(of: configStore.config.webFetchEnabled) { _, _ in
-                runner.syncTools(with: configStore)
-            }
-            .onChange(of: configStore.config.alarmEnabled) { _, _ in
+            .onChange(of: configStore.config.toolSwitches) { _, _ in
                 runner.syncTools(with: configStore)
             }
             .onChange(of: configStore.tavilyAPIKey) { _, _ in

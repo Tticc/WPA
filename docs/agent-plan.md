@@ -89,7 +89,8 @@ ios/WPA/
 │   │   ├── AgentHTML.h                   # libxml2 桥接头文件
 │   │   ├── AgentWebContent.swift         # HTML/Markdown/纯文本正文提取
 │   │   ├── AgentWebFetchTool.swift       # 静态网页读取工具与地址校验
-│   │   └── AgentWebSearchTool.swift      # Tavily 联网搜索工具
+│   │   ├── AgentWebSearchTool.swift      # Tavily 联网搜索工具
+│   │   └── AgentZLibraryTools.swift       # 搜书、下载工具及宿主协议
 │   └── Views/
 │       ├── AgentComposerBar.swift        # 输入、语音听写按钮、编辑与重新提问确认
 │       ├── AgentVoiceInputBanner.swift   # 录音波形状态条、权限引导条与错误提示条
@@ -132,6 +133,14 @@ ios/WPA/
 - 限制为标准端口、无身份凭据的域名网址。拒绝 IP 字面量，解析预检放行公网地址与常见代理 Fake-IP 网段（`198.18.0.0/15`），发现内网等非公开地址时终止。不跟随重定向，不携带 App 的 Cookie 或登录凭据。预检和系统建连的 DNS 解析相互独立，无法完全排除 DNS 重绑定。
 - 外部文字可能含有间接提示注入。同批工具按原有流程逐一处理并配对结果。下一次模型请求只负责回答，移除全部工具，程序拒绝额外调用。原文仅在本次生成中以工具结果提供给模型，历史保留读取状态、工具参数和模型回答。插入、停止或下次追问时不复用网页原文。
 - 上述限制不能保证模型判断正确。搜索摘要和模型回答也可能含误导内容，后续新提问恢复正常工具权限。
+
+### Z-Library 搜书和入库
+
+Agent 设置中的两个开关相互独立，默认关闭。`ContentView` 持有书架与 Agent 共用的 WebView 服务和验证弹窗，`ZLibraryAgentBridge` 实现 `AgentBookProvider`，隔离书架类型和网络细节。手动操作和 Agent 任务互斥，遇到验证可直接在当前页完成；关闭验证会取消等待中的 Agent 操作。
+
+- `zlibrary_search(query, language?, format?, limit?)` 只读自动执行。关键词提交给已配置站点，语言和格式仅影响排序，默认 10 条、上限 20。书目、基于本地快照的书架标记和随机 `result_id` 会进入模型上下文和会话记录；不传详情地址、下载链接或 Cookie。书目是不可信数据。
+- `zlibrary_download(result_id)` 仅接受本会话搜索结果，内存保留最近 100 项；重启、淘汰或更换地址后需重新搜索。默认展示真实版本信息，支持拒绝、允许一次、本会话允许和始终允许。开启免确认后模型可直接消耗下载额度并上传文件，可在工具设置撤销全局授权。
+- 仅导入 EPUB/TXT。下载前和上传前通过 `/api/books` 按书籍键查重，已有或查询失败则停止；客户端检查不能排除其他设备在最后一次检查与写入之间抢先导入。上传发出后停止对话不会撤销上传。入库成功刷新书架，不自动缓存全本到手机。
 
 ### 系统闹钟（AlarmKit）
 

@@ -12,6 +12,8 @@ struct AgentSettingsToolsSection: View {
         AgentListAlarmsTool.toolName,
         AgentSetAlarmTool.toolName,
         AgentCancelAlarmTool.toolName,
+        AgentZLibrarySearchTool.toolName,
+        AgentZLibraryDownloadTool.toolName,
     ]
 
     var body: some View {
@@ -69,6 +71,21 @@ struct AgentSettingsToolsSection: View {
                             : "未启用 · 开启后无需搜索 Key，按次确认读取静态网页。"
                     )
                     alarmToolGroupCard
+                    toolRowCard(
+                        definition: AgentZLibrarySearchTool.spec,
+                        isEnabled: $configStore.config.zLibrarySearchEnabled,
+                        note: "使用应用设置中的 Z-Library 地址和书架登录状态。书目信息会发送给当前模型。"
+                    )
+                    toolRowCard(
+                        definition: AgentZLibraryDownloadTool.spec,
+                        isEnabled: $configStore.config.zLibraryDownloadEnabled,
+                        note: "需先在本会话搜书。导入私人书架，不会自动缓存到手机。"
+                    )
+                    if configStore.config.zLibraryDownloadEnabled {
+                        Toggle("下载免确认（所有会话）", isOn: alwaysAllowedBinding([AgentZLibraryDownloadTool.toolName]))
+                            .font(.caption)
+                            .tint(AppTheme.toggleTint)
+                    }
                     ForEach(extraDefs, id: \.name) { def in
                         toolRowCard(definition: def, isEnabled: nil, note: nil)
                     }
@@ -115,7 +132,9 @@ struct AgentSettingsToolsSection: View {
             if configStore.config.alarmEnabled {
                 Divider()
                     .padding(.vertical, 2)
-                Toggle("免确认直接执行（所有会话）", isOn: alarmAlwaysAllowedBinding)
+                Toggle("免确认直接执行（所有会话）", isOn: alwaysAllowedBinding([
+                    AgentSetAlarmTool.toolName, AgentCancelAlarmTool.toolName
+                ]))
                     .font(.caption)
                     .tint(AppTheme.toggleTint)
             }
@@ -126,19 +145,18 @@ struct AgentSettingsToolsSection: View {
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
-    private var alarmAlwaysAllowedBinding: Binding<Bool> {
-        let alarmMutatingTools = [AgentSetAlarmTool.toolName, AgentCancelAlarmTool.toolName]
+    private func alwaysAllowedBinding(_ names: [String]) -> Binding<Bool> {
         return Binding(
             get: {
-                alarmMutatingTools.allSatisfy { configStore.config.alwaysAllowedTools.contains($0) }
+                names.allSatisfy { configStore.config.alwaysAllowedTools.contains($0) }
             },
             set: { enabled in
                 if enabled {
-                    for name in alarmMutatingTools where !configStore.config.alwaysAllowedTools.contains(name) {
+                    for name in names where !configStore.config.alwaysAllowedTools.contains(name) {
                         configStore.config.alwaysAllowedTools.append(name)
                     }
                 } else {
-                    configStore.config.alwaysAllowedTools.removeAll { alarmMutatingTools.contains($0) }
+                    configStore.config.alwaysAllowedTools.removeAll { names.contains($0) }
                 }
             }
         )

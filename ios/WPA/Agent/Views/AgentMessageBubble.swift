@@ -343,6 +343,13 @@ struct AgentApprovalCardView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxHeight: 100)
+            } else if approval.toolName == AgentZLibraryDownloadTool.toolName {
+                Text(verbatim: approval.argumentsPreview)
+                    .font(.caption)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("将下载并上传到私人书架，不会缓存全本到手机。")
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.secondaryText)
             } else if !approval.argumentsPreview.isEmpty && approval.argumentsPreview != "{}" {
                 Text("参数：\(approval.argumentsPreview)")
                     .font(.system(.caption, design: .monospaced))

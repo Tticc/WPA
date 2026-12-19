@@ -371,13 +371,7 @@ struct AgentSettingsView: View {
                     onSyncTools()
                 }
             }
-            .onChange(of: configStore.config.tavilyEnabled) { _, _ in
-                onSyncTools()
-            }
-            .onChange(of: configStore.config.webFetchEnabled) { _, _ in
-                onSyncTools()
-            }
-            .onChange(of: configStore.config.alarmEnabled) { _, _ in
+            .onChange(of: configStore.config.toolSwitches) { _, _ in
                 onSyncTools()
             }
             .onChange(of: configStore.config.defaultPromptTemplateId) { _, _ in

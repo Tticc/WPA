@@ -33,15 +33,20 @@ final class AgentRunner: ObservableObject {
     private var currentReasoningEnd: Date?
     private var backgroundTaskId: UIBackgroundTaskIdentifier = .invalid
 
+    private let bookProvider: (any AgentBookProvider)?
+
     init(
+        bookProvider: (any AgentBookProvider)? = nil,
         toolRegistry: AgentToolRegistry? = nil,
         promptBuilder: AgentPromptBuilder = AgentPromptBuilder()
     ) {
+        self.bookProvider = bookProvider
         self.toolRegistry = toolRegistry ?? AgentToolRegistry()
         self.promptBuilder = promptBuilder
     }
 
     func syncTools(with configStore: AgentConfigStore) {
+        toolRegistry.syncBookTools(configStore.config, provider: bookProvider)
         if configStore.isTavilyReady {
             toolRegistry.register(AgentWebSearchTool(apiKey: configStore.tavilyAPIKey))
         } else {
@@ -555,6 +560,13 @@ final class AgentRunner: ObservableObject {
             return AgentToolOutput(content: "工具 \(call.name) 未注册或不可用。", isError: true)
         }
 
+        var bookPreview: String?
+        if let download = tool as? AgentZLibraryDownloadTool {
+            switch download.preview(arguments, sessionID: sessionId) {
+            case .success(let preview): bookPreview = preview
+            case .failure(let error): return error.output
+            }
+        }
         let allowedSet = sessionAllowedToolsBySession[sessionId] ?? []
         let alwaysAllowedSet = Set(configStore.config.alwaysAllowedTools)
         let decision = permissionPolicy.evaluate(
@@ -573,7 +585,7 @@ final class AgentRunner: ObservableObject {
             let choice = await requestUserApproval(
                 tool: tool.definition,
                 arguments: arguments,
-                callId: call.id
+                callId: call.id, bookPreview: bookPreview
             )
             guard !Task.isCancelled else { return AgentToolOutput(content: "已取消", isError: true) }
             switch choice {
@@ -606,11 +618,13 @@ final class AgentRunner: ObservableObject {
     private func requestUserApproval(
         tool: AgentToolDefinition,
         arguments: AgentJSONValue,
-        callId: String
+        callId: String, bookPreview: String?
     ) async -> AgentUserApprovalChoice {
         if Task.isCancelled { return .deny }
         let preview: String
         switch tool.name {
+        case AgentZLibraryDownloadTool.toolName:
+            preview = bookPreview ?? ""
         case AgentWebFetchTool.toolName:
             preview = AgentWebFetchTool.validatedURL(arguments)?.absoluteString ?? ""
         case AgentSetAlarmTool.toolName:

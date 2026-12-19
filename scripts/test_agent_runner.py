@@ -19,13 +19,22 @@ class AgentRunnerTests(unittest.TestCase):
             AGENT / "Tools" / "AgentWebFetchTool.swift",
             AGENT / "Tools" / "AgentAlarmSpec.swift",
             AGENT / "Tools" / "AgentAlarmTools.swift",
+            AGENT / "Tools" / "AgentZLibraryTools.swift",
+            AGENT.parent / "Models" / "ZLibraryModels.swift",
+            AGENT.parent / "Services" / "ZLibraryAgentBridge.swift",
         ]
         sources += [AGENT / "Runtime" / f"Agent{name}.swift" for name in (
             "Tool", "PermissionPolicy", "PromptBuilder", "HookPipeline", "ContextCompactor", "Runner"
         )]
-        sources.append(HERE / "agent_runner_tests.swift")
+        sources.extend([HERE / "agent_runner_tests.swift", HERE / "agent_book_tests.swift"])
         program = "\n".join(path.read_text(encoding="utf-8") for path in sources)
-        program = program.replace("import SwiftUI", "").replace("import UIKit", "")
+        services = AGENT.parent / "Services"
+        service = (services / "ZLibraryWebService.swift").read_text(encoding="utf-8")
+        extraction = (services / "ZLibraryWebService+Extraction.swift").read_text(encoding="utf-8")
+        # Use the real error messages and extraction helpers without loading WebKit on Linux.
+        program += "\n" + service.split("@MainActor", 1)[0]
+        program += "\n" + extraction.split("struct ZLibraryWebViewHost:", 1)[0]
+        program = program.replace("import SwiftUI", "").replace("import UIKit", "").replace("import WebKit", "")
         subprocess.run(["swift", "-swift-version", "5", "-"], input=program.encode(), check=True, timeout=90)
 
     @unittest.skipUnless(shutil.which("swift"), "Swift interpreter unavailable")

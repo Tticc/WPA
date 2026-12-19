@@ -3,19 +3,22 @@ import UIKit
 
 struct ContentView: View {
     @EnvironmentObject private var notifier: NotificationManager
+    @EnvironmentObject private var settings: ReaderSettings
+    @StateObject private var zlibService = ZLibraryWebService()
     @State private var selectedTab: AppTab = .agent
     @State private var isKeyboardVisible: Bool = false
 
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
-                AgentView(isActive: selectedTab == .agent)
+                AgentView(isActive: selectedTab == .agent,
+                          bookProvider: ZLibraryAgentBridge(service: zlibService, settings: settings))
                     .opacity(selectedTab == .agent ? 1 : 0)
                     .allowsHitTesting(selectedTab == .agent)
                     .accessibilityHidden(selectedTab != .agent)
                     .zIndex(selectedTab == .agent ? 1 : 0)
 
-                BookshelfView()
+                BookshelfView(zlibService: zlibService)
                     .opacity(selectedTab == .bookshelf ? 1 : 0)
                     .allowsHitTesting(selectedTab == .bookshelf)
                     .accessibilityHidden(selectedTab != .bookshelf)
@@ -38,6 +41,21 @@ struct ContentView: View {
             if !notifier.isTabBarHidden && !isKeyboardVisible {
                 flatBottomTabBar
             }
+        }
+        .background {
+            if !zlibService.needsUserVerification {
+                ZLibraryWebViewHost(webView: zlibService.webView)
+                    .frame(width: 1, height: 1)
+                    .opacity(0.01)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .sheet(isPresented: Binding(
+            get: { zlibService.needsUserVerification },
+            set: { if !$0 && zlibService.needsUserVerification { zlibService.dismissVerificationSheetByUser() } }
+        )) {
+            ZLibraryVerificationSheet(zlibService: zlibService)
         }
         .tint(AppTheme.primaryText)
         .onAppear {

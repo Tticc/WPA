@@ -155,6 +155,7 @@ final class APIClient {
         }
         let url = try makeURL(baseURL: baseURL, path: "/api/books", queryItems: items)
         let res = try await requestJSON(BooksResponse.self, url: url)
+        guard res.ok else { throw APIError.decodingFailed("书架查询失败") }
         return res.books
     }
 
