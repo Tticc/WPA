@@ -57,12 +57,24 @@ final class SystemAgentAlarmBackend: AgentAlarmBackend, @unchecked Sendable {
     }
 
     func listAlarms() async throws -> [AgentAlarmRecord] {
+        listSync()
+    }
+
+    func scheduleAlarm(_ request: AgentAlarmCreateRequest, now: Date) async throws -> AgentAlarmRecord {
+        scheduleSync(request, now: now)
+    }
+
+    func cancelAlarm(id: UUID) async throws -> AgentAlarmRecord? {
+        try cancelSync(id: id)
+    }
+
+    private func listSync() -> [AgentAlarmRecord] {
         lock.lock()
         defer { lock.unlock() }
         return records
     }
 
-    func scheduleAlarm(_ request: AgentAlarmCreateRequest, now: Date) async throws -> AgentAlarmRecord {
+    private func scheduleSync(_ request: AgentAlarmCreateRequest, now: Date) -> AgentAlarmRecord {
         lock.lock()
         defer { lock.unlock() }
         let rec = AgentAlarmRecord(
@@ -76,7 +88,7 @@ final class SystemAgentAlarmBackend: AgentAlarmBackend, @unchecked Sendable {
         return rec
     }
 
-    func cancelAlarm(id: UUID) async throws -> AgentAlarmRecord? {
+    private func cancelSync(id: UUID) throws -> AgentAlarmRecord? {
         lock.lock()
         defer { lock.unlock() }
         guard let idx = records.firstIndex(where: { $0.id == id }) else {
