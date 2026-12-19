@@ -566,7 +566,7 @@ struct ReaderView: View {
         }
     }
 
-    // 点击区域与 PWA 保持一致：上方 30% 上一屏/上一章，30%~50% 呼出菜单，下方 50% 向下翻屏（到章末不自动切下一章）
+    // 点击区域：顶部 0%~40% 呼出菜单，40%~100% 向下翻屏（不设向上翻屏，到章末不自动切下一章）
     private func handleReaderTap(globalY: CGFloat, viewportTopY: CGFloat, viewportHeight: CGFloat) {
         if showChrome {
             withAnimation(.easeInOut(duration: 0.18)) {
@@ -583,14 +583,12 @@ struct ReaderView: View {
         }
 
         let ratio = (globalY - viewportTopY) / max(1, viewportHeight)
-        if ratio < 0.30 {
-            pageScroll(direction: -1)
-        } else if ratio <= 0.50 {
+        if ratio < 0.40 {
             withAnimation(.easeInOut(duration: 0.18)) {
                 showChrome = true
             }
         } else {
-            pageScroll(direction: 1)
+            pageScrollForward()
         }
     }
 
@@ -628,7 +626,7 @@ struct ReaderView: View {
         return rects
     }
 
-    private func pageScroll(direction: Int) {
+    private func pageScrollForward() {
         guard let sv = scrollHolder.scrollView else {
             withAnimation(.easeInOut(duration: 0.18)) {
                 showChrome.toggle()
@@ -643,75 +641,58 @@ struct ReaderView: View {
         let fallbackStep = max(120, round(visibleBottom - visibleTop - 24))
         let lines = scrollHolder.textView.map { collectVisibleLineRects(sv: sv, tv: $0) } ?? []
 
-        if direction < 0 {
-            if sv.contentOffset.y <= minY + 4 {
-                if (currentChapter?.prevCachedUrl ?? "").isEmpty {
-                    showToast("已是第一章")
-                } else {
-                    Task { await goToPrevChapter() }
-                }
-                return
-            }
-            let firstLine = lines.first(where: { $0.top >= visibleTop - 5 && $0.bottom <= visibleBottom + 2 })
-            let deltaUp = firstLine.map { -round(visibleBottom - $0.bottom) } ?? -fallbackStep
-            let stepUp = deltaUp < -12 ? deltaUp : -fallbackStep
-            let targetY = max(minY, sv.contentOffset.y + stepUp)
-            sv.setContentOffset(CGPoint(x: sv.contentOffset.x, y: targetY), animated: true)
-            scrollHolder.recordTargetScroll(targetY, in: sv, chapterUrl: currentChapter?.chapterUrl ?? currentUrl)
-        } else {
-            if sv.contentOffset.y >= maxY - 16 {
-                showToast((currentChapter?.nextCachedUrl ?? "").isEmpty ? "已到缓存末章" : "已到本章末尾")
-                return
-            }
+        if sv.contentOffset.y >= maxY - 16 {
+            showToast((currentChapter?.nextCachedUrl ?? "").isEmpty ? "已到缓存末章" : "已到本章末尾")
+            return
+        }
 
-            let lastLine = lines.last
-            // 绝对上限：最后一行文字最多滚到首行位置，绝不能把所有文字都滚出顶部造成空白页
-            let maxTextScrollY = lastLine.map { max(minY, sv.contentOffset.y + round($0.top - visibleTop)) } ?? maxY
+        let lastLine = lines.last
+        // 绝对上限：最后一行文字最多滚到首行位置，绝不能把所有文字都滚出顶部造成空白页
+        let maxTextScrollY = lastLine.map { max(minY, sv.contentOffset.y + round($0.top - visibleTop)) } ?? maxY
 
-            // 若末行文字已经完整出现在当前屏幕内，不再撑高空白区，仅平滑对齐到按钮区（或直接提示到末）
-            if let lastLine, lastLine.bottom <= visibleBottom + 2 {
-                let targetY = min(maxY, maxTextScrollY)
-                if targetY > sv.contentOffset.y + 12 {
-                    sv.setContentOffset(CGPoint(x: sv.contentOffset.x, y: targetY), animated: true)
-                    scrollHolder.recordTargetScroll(targetY, in: sv, chapterUrl: currentChapter?.chapterUrl ?? currentUrl)
-                } else {
-                    showToast((currentChapter?.nextCachedUrl ?? "").isEmpty ? "已到缓存末章" : "已到本章末尾")
-                }
-                return
-            }
-
-            // 与 PWA 一致：优先把底部截断/贴边的那一行直接放到下一页第一行；否则取当前屏最后一行完整行作为衔接第一行
-            var targetLine = lines.first(where: {
-                $0.top > visibleTop + 12 && $0.top < visibleBottom && $0.bottom > visibleBottom - 2
-            })
-            if targetLine == nil {
-                targetLine = lines.last(where: {
-                    $0.top >= visibleTop && $0.bottom <= visibleBottom + 2
-                })
-            }
-            var delta = targetLine.map { round($0.top - visibleTop) } ?? fallbackStep
-            if delta <= 12 {
-                delta = fallbackStep
-            }
-
-            let desiredY = min(maxTextScrollY, sv.contentOffset.y + delta)
-            if desiredY <= sv.contentOffset.y + 8 {
-                showToast((currentChapter?.nextCachedUrl ?? "").isEmpty ? "已到缓存末章" : "已到本章末尾")
-                return
-            }
-            scrollHolder.recordTargetScroll(desiredY, in: sv, chapterUrl: currentChapter?.chapterUrl ?? currentUrl)
-            if desiredY > maxY {
-                let shortfall = ceil(desiredY - maxY)
-                tailSpacerHeight += shortfall
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak sv] in
-                    guard let sv else { return }
-                    let newMaxY = max(minY, sv.contentSize.height - sv.bounds.height + sv.adjustedContentInset.bottom)
-                    let targetY = min(newMaxY, desiredY)
-                    sv.setContentOffset(CGPoint(x: sv.contentOffset.x, y: targetY), animated: true)
-                }
+        // 若末行文字已经完整出现在当前屏幕内，不再撑高空白区，仅平滑对齐到按钮区（或直接提示到末）
+        if let lastLine, lastLine.bottom <= visibleBottom + 2 {
+            let targetY = min(maxY, maxTextScrollY)
+            if targetY > sv.contentOffset.y + 12 {
+                sv.setContentOffset(CGPoint(x: sv.contentOffset.x, y: targetY), animated: true)
+                scrollHolder.recordTargetScroll(targetY, in: sv, chapterUrl: currentChapter?.chapterUrl ?? currentUrl)
             } else {
-                sv.setContentOffset(CGPoint(x: sv.contentOffset.x, y: desiredY), animated: true)
+                showToast((currentChapter?.nextCachedUrl ?? "").isEmpty ? "已到缓存末章" : "已到本章末尾")
             }
+            return
+        }
+
+        // 与 PWA 一致：优先把底部截断/贴边的那一行直接放到下一页第一行；否则取当前屏最后一行完整行作为衔接第一行
+        var targetLine = lines.first(where: {
+            $0.top > visibleTop + 12 && $0.top < visibleBottom && $0.bottom > visibleBottom - 2
+        })
+        if targetLine == nil {
+            targetLine = lines.last(where: {
+                $0.top >= visibleTop && $0.bottom <= visibleBottom + 2
+            })
+        }
+        var delta = targetLine.map { round($0.top - visibleTop) } ?? fallbackStep
+        if delta <= 12 {
+            delta = fallbackStep
+        }
+
+        let desiredY = min(maxTextScrollY, sv.contentOffset.y + delta)
+        if desiredY <= sv.contentOffset.y + 8 {
+            showToast((currentChapter?.nextCachedUrl ?? "").isEmpty ? "已到缓存末章" : "已到本章末尾")
+            return
+        }
+        scrollHolder.recordTargetScroll(desiredY, in: sv, chapterUrl: currentChapter?.chapterUrl ?? currentUrl)
+        if desiredY > maxY {
+            let shortfall = ceil(desiredY - maxY)
+            tailSpacerHeight += shortfall
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak sv] in
+                guard let sv else { return }
+                let newMaxY = max(minY, sv.contentSize.height - sv.bounds.height + sv.adjustedContentInset.bottom)
+                let targetY = min(newMaxY, desiredY)
+                sv.setContentOffset(CGPoint(x: sv.contentOffset.x, y: targetY), animated: true)
+            }
+        } else {
+            sv.setContentOffset(CGPoint(x: sv.contentOffset.x, y: desiredY), animated: true)
         }
     }
 
