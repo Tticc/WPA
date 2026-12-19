@@ -118,6 +118,22 @@ enum AgentJSONValue: Codable, Equatable, Sendable {
         return v
     }
 
+    var doubleValue: Double? {
+        switch self {
+        case .double(let v):
+            return v
+        case .int(let v):
+            return Double(v)
+        default:
+            return nil
+        }
+    }
+
+    var arrayValue: [AgentJSONValue]? {
+        guard case .array(let v) = self else { return nil }
+        return v
+    }
+
     var boolValue: Bool? {
         guard case .bool(let v) = self else { return nil }
         return v

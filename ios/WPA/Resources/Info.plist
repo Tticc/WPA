@@ -48,6 +48,8 @@
 	<string>用于在 Agent 对话中输入语音并实时转为文字</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>用于在 Agent 对话中将您的语音实时识别为文字</string>
+	<key>NSAlarmKitUsageDescription</key>
+	<string>用于在 Agent 对话中为您创建、查看和管理本机系统闹钟</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

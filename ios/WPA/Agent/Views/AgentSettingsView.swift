@@ -229,65 +229,11 @@ struct AgentSettingsView: View {
                         in: 1...20
                     )
 
-                    VStack(alignment: .leading, spacing: 10) {
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.18)) {
-                                isToolsExpanded.toggle()
-                            }
-                        } label: {
-                            HStack(spacing: 8) {
-                                Text("可用工具")
-                                    .foregroundStyle(AppTheme.primaryText)
-                                Spacer()
-                                Text(toolRegistry.registeredCount > 0
-                                     ? "\(toolRegistry.registeredCount)/2 个 · 已启用"
-                                     : "0/2 个 · 未启用")
-                                    .font(.caption)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .background(AppTheme.lemonBadgeBackground)
-                                    .foregroundStyle(AppTheme.badgeText)
-                                    .clipShape(Capsule())
-                                Image(systemName: "chevron.right")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(AppTheme.secondaryText)
-                                    .rotationEffect(.degrees(isToolsExpanded ? 90 : 0))
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-
-                        if isToolsExpanded {
-                            let searchDef = AgentWebSearchTool(apiKey: "").definition
-                            let fetchDef = AgentWebFetchTool().definition
-                            let extraDefs = toolRegistry.allDefinitions.filter {
-                                $0.name != AgentWebSearchTool.toolName && $0.name != AgentWebFetchTool.toolName
-                            }
-                            VStack(spacing: 8) {
-                                toolRowCard(
-                                    definition: searchDef,
-                                    isEnabled: $configStore.config.tavilyEnabled,
-                                    note: configStore.config.tavilyEnabled && !configStore.isTavilyReady
-                                        ? "需在上方填写 Tavily API Key 后生效"
-                                        : (configStore.isTavilyReady ? nil : "未启用"),
-                                    noteColor: configStore.config.tavilyEnabled && !configStore.isTavilyReady
-                                        ? .orange
-                                        : AppTheme.secondaryText
-                                )
-                                toolRowCard(
-                                    definition: fetchDef,
-                                    isEnabled: $configStore.config.webFetchEnabled,
-                                    note: configStore.config.webFetchEnabled
-                                        ? "每次确认网址后手机直接读取静态正文，不执行脚本或跟随重定向，无需搜索 Key。"
-                                        : "未启用 · 开启后无需搜索 Key，按次确认读取静态网页。"
-                                )
-                                ForEach(extraDefs, id: \.name) { def in
-                                    toolRowCard(definition: def, isEnabled: nil, note: nil)
-                                }
-                            }
-                        }
-                    }
-                    .padding(.vertical, 2)
+                    AgentSettingsToolsSection(
+                        configStore: configStore,
+                        toolRegistry: toolRegistry,
+                        isExpanded: $isToolsExpanded
+                    )
                 } header: {
                     Text("运行与 Harness 参数")
                 } footer: {
@@ -431,6 +377,9 @@ struct AgentSettingsView: View {
             .onChange(of: configStore.config.webFetchEnabled) { _, _ in
                 onSyncTools()
             }
+            .onChange(of: configStore.config.alarmEnabled) { _, _ in
+                onSyncTools()
+            }
             .onChange(of: configStore.config.defaultPromptTemplateId) { _, _ in
                 sessionStore.applyPromptTemplateToCurrentEmptySession(configStore.resolvedDefaultPromptTemplate())
             }
@@ -467,59 +416,6 @@ struct AgentSettingsView: View {
             )
         )
         return built.isEmpty ? "（空白：不发送任何系统提示词）" : built
-    }
-
-    @ViewBuilder
-    private func toolRowCard(
-        definition: AgentToolDefinition,
-        isEnabled: Binding<Bool>?,
-        note: String?,
-        noteColor: Color = AppTheme.secondaryText
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
-                Text(definition.displayName)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(AppTheme.primaryText)
-                Text(definition.name)
-                    .font(.system(.caption2, design: .monospaced))
-                    .foregroundStyle(AppTheme.secondaryText)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(AppTheme.cardBackground)
-                    .clipShape(Capsule())
-                Text(definition.effect == .readOnly ? "只读" : "变更")
-                    .font(.caption2.weight(.medium))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(AppTheme.softPillBackground)
-                    .foregroundStyle(AppTheme.badgeText)
-                    .clipShape(Capsule())
-                Spacer()
-                if let isEnabled {
-                    Toggle("启用\(definition.displayName)", isOn: isEnabled)
-                        .labelsHidden()
-                        .tint(AppTheme.toggleTint)
-                        .controlSize(.small)
-                }
-            }
-            if !definition.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Text(definition.description)
-                    .font(.caption2)
-                    .foregroundStyle(AppTheme.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if let note, !note.isEmpty {
-                Text(note)
-                    .font(.caption2)
-                    .foregroundStyle(noteColor)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AppTheme.unselectedFill)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     private func dismissKeyboard() {

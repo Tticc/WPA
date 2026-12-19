@@ -45,6 +45,7 @@ targets:
                 "NSAppTransportSecurity": {"NSAllowsArbitraryLoads": True},
                 "NSMicrophoneUsageDescription": "用于语音输入",
                 "NSSpeechRecognitionUsageDescription": "用于语音转文字",
+                "NSAlarmKitUsageDescription": "用于闹钟",
             },
             fh,
         )
@@ -168,7 +169,11 @@ class CheckGuardsTests(unittest.TestCase):
 
     def test_catches_missing_voice_usage_descriptions(self) -> None:
         plist_path = self.root / "ios/WPA/Resources/Info.plist"
-        for key in ("NSMicrophoneUsageDescription", "NSSpeechRecognitionUsageDescription"):
+        for key in (
+            "NSMicrophoneUsageDescription",
+            "NSSpeechRecognitionUsageDescription",
+            "NSAlarmKitUsageDescription",
+        ):
             with plist_path.open("rb") as fh:
                 data = plistlib.load(fh)
             data[key] = "   "

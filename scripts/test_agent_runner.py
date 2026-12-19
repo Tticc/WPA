@@ -15,7 +15,11 @@ class AgentRunnerTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("swift"), "Swift interpreter unavailable")
     def test_agent_queue(self):
         sources = sorted((AGENT / "Models").glob("*.swift"))
-        sources.append(AGENT / "Tools" / "AgentWebFetchTool.swift")
+        sources += [
+            AGENT / "Tools" / "AgentWebFetchTool.swift",
+            AGENT / "Tools" / "AgentAlarmSpec.swift",
+            AGENT / "Tools" / "AgentAlarmTools.swift",
+        ]
         sources += [AGENT / "Runtime" / f"Agent{name}.swift" for name in (
             "Tool", "PermissionPolicy", "PromptBuilder", "HookPipeline", "ContextCompactor", "Runner"
         )]

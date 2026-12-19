@@ -139,6 +139,7 @@ struct AgentConfig: Codable, Equatable, Sendable {
     var includeRuntimeDateContext: Bool = true
     var tavilyEnabled: Bool = false
     var webFetchEnabled: Bool = false
+    var alarmEnabled: Bool = false
 
     init() {
         self.profiles = [
@@ -181,6 +182,7 @@ struct AgentConfig: Codable, Equatable, Sendable {
         self.includeRuntimeDateContext = try c.decodeIfPresent(Bool.self, forKey: .includeRuntimeDateContext) ?? true
         self.tavilyEnabled = try c.decodeIfPresent(Bool.self, forKey: .tavilyEnabled) ?? false
         self.webFetchEnabled = try c.decodeIfPresent(Bool.self, forKey: .webFetchEnabled) ?? false
+        self.alarmEnabled = try c.decodeIfPresent(Bool.self, forKey: .alarmEnabled) ?? false
     }
 
     static let defaultSystemPrompt = """

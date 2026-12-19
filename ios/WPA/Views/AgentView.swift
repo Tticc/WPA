@@ -178,6 +178,9 @@ struct AgentView: View {
             .onChange(of: configStore.config.webFetchEnabled) { _, _ in
                 runner.syncTools(with: configStore)
             }
+            .onChange(of: configStore.config.alarmEnabled) { _, _ in
+                runner.syncTools(with: configStore)
+            }
             .onChange(of: configStore.tavilyAPIKey) { _, _ in
                 runner.syncTools(with: configStore)
             }

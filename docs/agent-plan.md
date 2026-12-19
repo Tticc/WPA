@@ -8,7 +8,7 @@
 
 1. **严格模块独立**：`ios/WPA/Agent/` 与 [AgentView.swift](../ios/WPA/Views/AgentView.swift) 构成完全自包含的子模块。
    - **零业务依赖**：不引用、不依赖 `ReaderSettings`、`LocalStore`、`APIClient`、`LocalDictionary`、`NotificationManager`、`SpeechManager`、`DebugLogStore`、`SettingsView` 或 `ContentView` 的内部实现。
-   - **仅依赖基础层**：使用系统框架（`SwiftUI`、`Foundation`、`Security`、`UIKit`、`Speech`、`AVFoundation`）、系统库 `libxml2` 以及公共视觉规范 [AppTheme.swift](../ios/WPA/Models/AppTheme.swift)。
+   - **仅依赖基础层**：使用系统框架（`SwiftUI`、`Foundation`、`Security`、`UIKit`、`Speech`、`AVFoundation`、`AlarmKit`）、系统库 `libxml2` 以及公共视觉规范 [AppTheme.swift](../ios/WPA/Models/AppTheme.swift)。
 2. **独立存储与凭证**：
    - API Key 使用 iOS `Security` Keychain 加密存储（服务名 `com.tticc.wpa.agent`），不写入 `UserDefaults`、会话 JSON 或日志。
    - 非敏感配置存储在独立的 `UserDefaults` Key（`wpa_agent_config_v1`）。
@@ -39,7 +39,7 @@
 系统提示词由 `AgentPromptBuilder` 按以下固定优先级顺序动态拼装：
 
 1. **基础人设与规则（Order 100 · 用户可在设置页修改或恢复默认）**
-2. **运行环境元信息（Order 200 · 可开关）**：自动注入当前本地日期、星期与时区。
+2. **运行环境元信息（Order 200 · 可开关）**：自动注入当前本地时间（精确到分钟）、星期与时区。
 3. **工具使用与权限约束（Order 300 · 仅当注册表非空时注入）**：提示模型优先使用只读工具、尊重审批拒绝结果、不编造未执行的结果。
 4. **历史压缩摘要（Order 400 · 仅当发生上下文裁剪时注入）**：衔接早期对话上下文。
 5. **未来扩展槽位（Order 500+）**：预留给独立记忆（Memory）与按需技能索引（Skills）。
@@ -81,6 +81,15 @@ ios/WPA/
 │   ├── Storage/
 │   │   ├── AgentConfigStore.swift        # 配置与 Keychain 同步管理
 │   │   └── AgentSessionStore.swift       # 多会话原子写盘与索引管理
+│   ├── Tools/
+│   │   ├── AgentAlarmBackend.swift       # AlarmKit 系统驱动（iOS 26+，传统闹钟调度）
+│   │   ├── AgentAlarmSpec.swift          # 闹钟参数解析、星期映射与元信息持久化
+│   │   ├── AgentAlarmTools.swift         # list_alarms / set_alarm / cancel_alarm 工具
+│   │   ├── AgentFetchHTTP.swift          # web_fetch 静态 HTTP GET 传输
+│   │   ├── AgentHTML.h                   # libxml2 桥接头文件
+│   │   ├── AgentWebContent.swift         # HTML/Markdown/纯文本正文提取
+│   │   ├── AgentWebFetchTool.swift       # 静态网页读取工具与地址校验
+│   │   └── AgentWebSearchTool.swift      # Tavily 联网搜索工具
 │   └── Views/
 │       ├── AgentComposerBar.swift        # 输入、语音听写按钮、编辑与重新提问确认
 │       ├── AgentVoiceInputBanner.swift   # 录音波形状态条、权限引导条与错误提示条
@@ -90,6 +99,7 @@ ios/WPA/
 │       ├── AgentMessageQueueView.swift    # 待发送面板与单条、整批插入
 │       ├── AgentMessageBubble.swift      # 用户气泡、助手卡片壳层、代码块复制、思考折叠、预留工具与审批卡
 │       ├── AgentSessionListView.swift    # 历史会话列表（切换、重命名、删除、新建）
+│       ├── AgentSettingsToolsSection.swift # 设置页可用工具折叠面板与开关卡片
 │       └── AgentSettingsView.swift       # Agent 独立配置页（4 套预设、连通测试、提示词编辑与预览）
 └── Views/
     └── AgentView.swift                   # 主对话视图（未配置引导、欢迎空态、对话流、输入栏）
@@ -122,6 +132,20 @@ ios/WPA/
 - 限制为标准端口、无身份凭据的域名网址。拒绝 IP 字面量，解析预检放行公网地址与常见代理 Fake-IP 网段（`198.18.0.0/15`），发现内网等非公开地址时终止。不跟随重定向，不携带 App 的 Cookie 或登录凭据。预检和系统建连的 DNS 解析相互独立，无法完全排除 DNS 重绑定。
 - 外部文字可能含有间接提示注入。同批工具按原有流程逐一处理并配对结果。下一次模型请求只负责回答，移除全部工具，程序拒绝额外调用。原文仅在本次生成中以工具结果提供给模型，历史保留读取状态、工具参数和模型回答。插入、停止或下次追问时不复用网页原文。
 - 上述限制不能保证模型判断正确。搜索摘要和模型回答也可能含误导内容，后续新提问恢复正常工具权限。
+
+### 系统闹钟（AlarmKit）
+
+设置页「可用工具」提供单一开关（默认关闭，旧配置升级保持关闭）。开启后同时注册三个工具，关闭时全部卸载：
+
+| 工具 | 权限类型 | 行为 |
+| --- | --- | --- |
+| `list_alarms` | 只读（自动放行） | 列出当前 WPA 创建并管理的系统闹钟及当前本地时间 |
+| `set_alarm` | 变更（首次需确认，可会话授权） | 支持相对延时（`after_minutes` / `after_seconds`）、指定日期一次性闹钟与本地时间单次/每日/每周重复闹钟 |
+| `cancel_alarm` | 变更（首次需确认，可会话授权） | 按 `alarm_id`（UUID）取消并删除 WPA 闹钟（响铃中自动尝试 `stop`） |
+
+- 依赖 iOS 26.0+ 的原生 `AlarmKit`（无需付费 Entitlement，仅声明 `NSAlarmKitUsageDescription` 并走运行时授权）；低于 iOS 26 时工具返回明确提示。
+- 严守 SideStore 单 App ID 红线（无 Widget Extension）：**不使用** `AlarmConfiguration.timer(...)` / `countdownDuration` 等 Live Activity 倒计时模式；相对延时统一按当前时刻换算为 `Alarm.Schedule.fixed(targetDate)` 后以传统闹钟方式调度。
+- 仅可管理 WPA 自身创建的闹钟，无法读取或修改苹果「时钟」App 中原有的闹钟；标题等轻量元信息独立保存在沙盒 `Application Support/WPA/agent/alarms_meta.json`。
 
 ### 编辑、排队和插入消息
 

@@ -52,6 +52,15 @@ final class AgentRunner: ObservableObject {
         } else {
             toolRegistry.unregister(name: AgentWebFetchTool.toolName)
         }
+        if configStore.config.alarmEnabled {
+            toolRegistry.register(AgentListAlarmsTool())
+            toolRegistry.register(AgentSetAlarmTool())
+            toolRegistry.register(AgentCancelAlarmTool())
+        } else {
+            toolRegistry.unregister(name: AgentListAlarmsTool.toolName)
+            toolRegistry.unregister(name: AgentSetAlarmTool.toolName)
+            toolRegistry.unregister(name: AgentCancelAlarmTool.toolName)
+        }
     }
 
     // 发送可能早于 SwiftUI 的 onChange。两个入口都同步会话，迟到的通知不能取消新请求。
@@ -591,9 +600,17 @@ final class AgentRunner: ObservableObject {
         callId: String
     ) async -> AgentUserApprovalChoice {
         if Task.isCancelled { return .deny }
-        let preview = tool.name == AgentWebFetchTool.toolName
-            ? AgentWebFetchTool.validatedURL(arguments)?.absoluteString ?? ""
-            : arguments.stringify(prettyPrinted: false)
+        let preview: String
+        switch tool.name {
+        case AgentWebFetchTool.toolName:
+            preview = AgentWebFetchTool.validatedURL(arguments)?.absoluteString ?? ""
+        case AgentSetAlarmTool.toolName:
+            preview = AgentSetAlarmTool.approvalPreview(arguments: arguments)
+        case AgentCancelAlarmTool.toolName:
+            preview = AgentCancelAlarmTool.approvalPreview(arguments: arguments)
+        default:
+            preview = arguments.stringify(prettyPrinted: false)
+        }
         pendingApproval = AgentPendingApproval(
             id: callId,
             toolName: tool.name,

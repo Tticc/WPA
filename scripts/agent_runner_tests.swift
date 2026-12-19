@@ -45,6 +45,47 @@ enum AgentWebContent {
     static func extract(_ data: Data, mime: String) -> String? { String(data: data, encoding: .utf8) }
 }
 
+final class SystemAgentAlarmBackend: AgentAlarmBackend, @unchecked Sendable {
+    static let shared = SystemAgentAlarmBackend()
+    private let lock = NSLock()
+    private var records: [AgentAlarmRecord] = []
+
+    func reset() {
+        lock.lock()
+        defer { lock.unlock() }
+        records = []
+    }
+
+    func listAlarms() async throws -> [AgentAlarmRecord] {
+        lock.lock()
+        defer { lock.unlock() }
+        return records
+    }
+
+    func scheduleAlarm(_ request: AgentAlarmCreateRequest, now: Date) async throws -> AgentAlarmRecord {
+        lock.lock()
+        defer { lock.unlock() }
+        let rec = AgentAlarmRecord(
+            id: UUID(),
+            label: request.label,
+            schedule: request.schedule,
+            stateText: "已调度",
+            createdAt: now
+        )
+        records.append(rec)
+        return rec
+    }
+
+    func cancelAlarm(id: UUID) async throws -> AgentAlarmRecord? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let idx = records.firstIndex(where: { $0.id == id }) else {
+            throw AgentAlarmError.alarmNotFound(id)
+        }
+        return records.remove(at: idx)
+    }
+}
+
 struct Delta { let contentDelta: String; let reasoningDelta = "" }
 struct Reply {
     let content: String
@@ -70,8 +111,32 @@ struct AgentLLMClient {
             }
             return Reply(content: "denied", toolCalls: [])
         }
+        if messages.last?.role == .tool, messages.last?.toolCallId == "alarm-list" {
+            return Reply(content: messages.last?.content ?? "", toolCalls: [])
+        }
+        if messages.last?.role == .tool, messages.last?.toolCallId == "alarm-set" {
+            return Reply(content: messages.last?.content ?? "", toolCalls: [])
+        }
+        if messages.last?.role == .tool, messages.last?.toolCallId == "alarm-cancel" {
+            return Reply(content: messages.last?.content ?? "", toolCalls: [])
+        }
         precondition(!messages.contains { $0.content.contains("untrusted-page") })
+        if let content = messages.last?.content, content.hasPrefix("alarm-cancel:") {
+            let id = String(content.dropFirst("alarm-cancel:".count))
+            return Reply(content: "", toolCalls: [
+                AgentToolCall(id: "alarm-cancel", name: "cancel_alarm", arguments: #"{"alarm_id":"\#(id)"}"#)
+            ])
+        }
         switch messages.last?.content {
+        case "alarm-list":
+            precondition(systemPrompt.contains("list_alarms") && systemPrompt.contains("after_minutes"))
+            return Reply(content: "", toolCalls: [
+                AgentToolCall(id: "alarm-list", name: "list_alarms", arguments: "{}")
+            ])
+        case "alarm-set":
+            return Reply(content: "", toolCalls: [
+                AgentToolCall(id: "alarm-set", name: "set_alarm", arguments: #"{"label":"喝水提醒","after_minutes":10}"#)
+            ])
         case "fetch", "block":
             precondition(systemPrompt.contains("web_fetch(url)"))
             return Reply(content: "", toolCalls: [
@@ -342,3 +407,101 @@ try await checkImmediateSwitch()
 }
 
 try await checkQueue()
+
+@MainActor func checkAlarms() async throws {
+    let legacy = try JSONDecoder().decode(AgentConfig.self, from: Data("{}".utf8))
+    precondition(!legacy.alarmEnabled)
+
+    let runner = AgentRunner(), store = AgentSessionStore(), config = AgentConfigStore()
+    SystemAgentAlarmBackend.shared.reset()
+    config.isTavilyReady = false
+    config.config.webFetchEnabled = false
+    config.config.alarmEnabled = false
+    runner.syncTools(with: config)
+    precondition(runner.toolRegistry.allDefinitions.isEmpty)
+
+    config.config.alarmEnabled = true
+    runner.syncTools(with: config)
+    precondition(runner.toolRegistry.allDefinitions.map(\.name) == ["list_alarms", "set_alarm", "cancel_alarm"])
+
+    var cal = Calendar(identifier: .gregorian)
+    cal.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
+    let base = cal.date(from: DateComponents(year: 2026, month: 12, day: 19, hour: 13, minute: 0, second: 0))!
+
+    let reqMin = try AgentAlarmRequestParser.parse(
+        .object(["label": .string("泡茶"), "after_minutes": .double(0.5)]),
+        now: base, calendar: cal
+    )
+    precondition(reqMin.relativeDelaySeconds == 30 && reqMin.label == "泡茶")
+
+    let reqSec = try AgentAlarmRequestParser.parse(
+        .object(["after_seconds": .int(45)]),
+        now: base, calendar: cal
+    )
+    precondition(reqSec.relativeDelaySeconds == 45 && reqSec.label == "WPA 闹钟")
+
+    let reqHM = try AgentAlarmRequestParser.parse(
+        .object(["hour": .int(7), "minute": .int(30), "weekdays": .array([.string("周五"), .string("mon"), .string("1"), .string("星期三")])]),
+        now: base, calendar: cal
+    )
+    precondition(reqHM.schedule == .relative(hour: 7, minute: 30, weekdays: [.monday, .wednesday, .friday]))
+
+    let reqDate = try AgentAlarmRequestParser.parse(
+        .object(["date": .string("2026-12-20"), "time": .string("08:15")]),
+        now: base, calendar: cal
+    )
+    let expectedDate = cal.date(from: DateComponents(year: 2026, month: 12, day: 20, hour: 8, minute: 15, second: 0))!
+    precondition(reqDate.schedule == .fixed(expectedDate))
+
+    let invalidPayloads: [AgentJSONValue] = [
+        .object(["after_minutes": .int(5), "time": .string("08:00")]),
+        .object(["date": .string("2026-12-20"), "time": .string("08:00"), "weekdays": .array([.string("mon")])]),
+        .object(["date": .string("2026-02-30"), "time": .string("08:00")]),
+        .object(["date": .string("2026-12-19"), "time": .string("12:59")]),
+        .object(["hour": .int(24), "minute": .int(0)]),
+        .object(["time": .string("08:00"), "weekdays": .array([.string("funday")])]),
+    ]
+    for bad in invalidPayloads {
+        var didThrow = false
+        do { _ = try AgentAlarmRequestParser.parse(bad, now: base, calendar: cal) } catch { didThrow = true }
+        precondition(didThrow, "Expected invalid alarm payload to throw: \(bad)")
+    }
+
+    // 1. list_alarms 只读自动放行，不触发审批卡
+    precondition(runner.sendMessage("alarm-list", sessionStore: store, configStore: config))
+    try await waitUntil { !runner.isRunning }
+    precondition(store.currentSession.messages.last?.content.contains("没有已设置的系统闹钟") == true)
+
+    // 2. set_alarm 触发审批卡且显示中文摘要，允许后写入后端
+    precondition(runner.sendMessage("alarm-set", sessionStore: store, configStore: config))
+    try await waitUntil { runner.pendingApproval?.toolName == "set_alarm" }
+    precondition(runner.pendingApproval?.argumentsPreview.contains("喝水提醒") == true)
+    precondition(runner.pendingApproval?.argumentsPreview.contains("10 分钟后") == true)
+    runner.resolveApproval(.allowOnce)
+    try await waitUntil { !runner.isRunning }
+    let created = try await SystemAgentAlarmBackend.shared.listAlarms()
+    precondition(created.count == 1 && created[0].label == "喝水提醒")
+    let alarmId = created[0].id.uuidString
+
+    // 3. cancel_alarm 拒绝时保留闹钟，允许后删除闹钟
+    precondition(runner.sendMessage("alarm-cancel:\(alarmId)", sessionStore: store, configStore: config))
+    try await waitUntil { runner.pendingApproval?.toolName == "cancel_alarm" }
+    precondition(runner.pendingApproval?.argumentsPreview.contains(alarmId) == true)
+    runner.resolveApproval(.deny)
+    try await waitUntil { !runner.isRunning }
+    precondition((try await SystemAgentAlarmBackend.shared.listAlarms()).count == 1)
+
+    precondition(runner.sendMessage("alarm-cancel:\(alarmId)", sessionStore: store, configStore: config))
+    try await waitUntil { runner.pendingApproval?.toolName == "cancel_alarm" }
+    runner.resolveApproval(.allowOnce)
+    try await waitUntil { !runner.isRunning }
+    precondition((try await SystemAgentAlarmBackend.shared.listAlarms()).isEmpty)
+
+    // 4. 关闭开关后全部卸载
+    config.config.alarmEnabled = false
+    runner.syncTools(with: config)
+    precondition(runner.toolRegistry.allDefinitions.isEmpty)
+    print("PASS AlarmKit parser, tool sync, read-only list, approval flow and cancel")
+}
+
+try await checkAlarms()
