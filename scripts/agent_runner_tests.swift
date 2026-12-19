@@ -501,13 +501,15 @@ try await checkQueue()
     precondition(runner.pendingApproval?.argumentsPreview.contains(alarmId) == true)
     runner.resolveApproval(.deny)
     try await waitUntil { !runner.isRunning }
-    precondition((try await SystemAgentAlarmBackend.shared.listAlarms()).count == 1)
+    let afterDeny = try await SystemAgentAlarmBackend.shared.listAlarms()
+    precondition(afterDeny.count == 1)
 
     precondition(runner.sendMessage("alarm-cancel:\(alarmId)", sessionStore: store, configStore: config))
     try await waitUntil { runner.pendingApproval?.toolName == "cancel_alarm" }
     runner.resolveApproval(.allowOnce)
     try await waitUntil { !runner.isRunning }
-    precondition((try await SystemAgentAlarmBackend.shared.listAlarms()).isEmpty)
+    let afterCancel = try await SystemAgentAlarmBackend.shared.listAlarms()
+    precondition(afterCancel.isEmpty)
 
     // 4. 关闭开关后全部卸载
     config.config.alarmEnabled = false
