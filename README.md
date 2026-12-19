@@ -38,13 +38,14 @@
 
 ## 四、本地测试与云端打包
 
-### 本地校验（Windows / Linux 通用）
+### 本地校验（Windows + WSL）
 ```bash
-python -B scripts/check_guards.py
-python -B -m unittest discover -s scripts -p "test_*.py" -v
-python -B -m unittest discover -s server/tests -p "test_*.py" -v
+py -3 -B scripts/check_guards.py
+py -3 -B -m unittest discover -s server/tests -p "test_*.py" -v
 node --check userscript/wpa-reader.user.js
 node userscript/tests/test-parser.mjs
+# 在 WSL (Ubuntu-24.04，已通过 swiftly 安装 Swift 6.4.4 与 libxml2-dev) 运行含 Swift 的脚本单测：
+wsl -d Ubuntu-24.04 -- bash -lc ". /home/user/.local/share/swiftly/env.sh && CPATH=/usr/include/libxml2 python3 -B -m unittest discover -s scripts -p 'test_*.py' -v"
 ```
 
 ### 云端编译与 SideStore 安装

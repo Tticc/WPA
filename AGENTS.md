@@ -4,7 +4,7 @@
 
 ## 1. 仓库结构与环境
 - **Monorepo 三端**：`ios/`（SwiftUI 客户端）、`server/`（Python 标准库 + SQLite 服务端，部署于 VPS `/opt/wpa/`，服务名 `wpa-server.service`）、`userscript/`（iPhone Safari 抓源脚本）。
-- **本地环境**：Windows 11（无 `swiftc` / `xcodebuild`），不能在本地编译 Swift。
+- **本地环境**：Windows 11（无 `xcodebuild` / iOS SDK，不能编译 iOS App）；WSL `Ubuntu-24.04` 已通过 `swiftly` 安装 Swift 6.4.4 与 `libxml2-dev`，可本地运行 `scripts` 中的 Swift 解释器单测。
 - **目标真机**：用户真机系统为 **iOS 27.3**（涉及 iOS 版本特性、API 可用性或兼容适配时以此为参考基准）。
 - **CI/CD**：
   - 改动 `ios/**` 或 `scripts/**` 推 `main` 触发 [ios-build.yml](.github/workflows/ios-build.yml) —— 先在 `ubuntu-latest` 跑静态守卫，再在 `macos-latest` 编译未签名 `WPA.ipa` 并覆盖更新 GitHub Release `latest`。
@@ -17,13 +17,13 @@
 - **Swift 修改审慎度**：在 Windows 无法本地编译的前提下，修改 Swift 前必须核对全库调用点、类型签名与 `@MainActor` / `Sendable` 隔离；涉及 `Info.plist` / `ios/project.yml` 修改时同步核对 [check_guards.py](scripts/check_guards.py)。
 
 ## 3. 验证与诚实交付纪律
-1. **推送/汇报前必跑本地全量校验**（Windows / Linux 通用）：
+1. **推送/汇报前必跑本地全量校验**（Windows + WSL）：
    ```bash
-   python -B scripts/check_guards.py
-   python -B -m unittest discover -s scripts -p "test_*.py" -v
-   python -B -m unittest discover -s server/tests -p "test_*.py" -v
+   py -3 -B scripts/check_guards.py
+   py -3 -B -m unittest discover -s server/tests -p "test_*.py" -v
    node --check userscript/wpa-reader.user.js
    node userscript/tests/test-parser.mjs
+   wsl -d Ubuntu-24.04 -- bash -lc ". /home/user/.local/share/swiftly/env.sh && CPATH=/usr/include/libxml2 python3 -B -m unittest discover -s scripts -p 'test_*.py' -v"
    ```
 2. **禁止吞报错**：不得直接用 `| tail` 等管道截断测试输出；必须保留退出码与失败明细。
 3. **先证伪再通过（Break it on purpose）**：新增守卫规则或修 bug 单测时，先确认旧代码/违规样本能触发真实 `FAIL`，再验证修复后 `PASS`。
