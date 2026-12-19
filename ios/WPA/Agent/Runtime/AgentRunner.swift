@@ -421,6 +421,7 @@ final class AgentRunner: ObservableObject {
                         call: call,
                         arguments: parsedArgs,
                         snapshot: snapshot,
+                        configStore: configStore,
                         sessionId: sessionId,
                         turnIndex: turnIndex
                     )
@@ -545,6 +546,7 @@ final class AgentRunner: ObservableObject {
         call: AgentToolCall,
         arguments: AgentJSONValue,
         snapshot: AgentToolRegistrySnapshot,
+        configStore: AgentConfigStore,
         sessionId: String,
         turnIndex: Int
     ) async -> AgentToolOutput {
@@ -554,10 +556,12 @@ final class AgentRunner: ObservableObject {
         }
 
         let allowedSet = sessionAllowedToolsBySession[sessionId] ?? []
+        let alwaysAllowedSet = Set(configStore.config.alwaysAllowedTools)
         let decision = permissionPolicy.evaluate(
             tool: tool.definition,
             arguments: arguments,
-            sessionAllowedTools: allowedSet
+            sessionAllowedTools: allowedSet,
+            alwaysAllowedTools: alwaysAllowedSet
         )
 
         switch decision {
@@ -580,6 +584,11 @@ final class AgentRunner: ObservableObject {
                 var current = sessionAllowedToolsBySession[sessionId] ?? []
                 current.insert(tool.definition.name)
                 sessionAllowedToolsBySession[sessionId] = current
+            case .allowAlways:
+                if call.name == AgentWebFetchTool.toolName { break }
+                if !configStore.config.alwaysAllowedTools.contains(tool.definition.name) {
+                    configStore.config.alwaysAllowedTools.append(tool.definition.name)
+                }
             case .deny:
                 return AgentToolOutput(content: "用户已拒绝执行工具 \(tool.definition.displayName)。", isError: true)
             }

@@ -112,11 +112,36 @@ struct AgentSettingsToolsSection: View {
                 .font(.caption2)
                 .foregroundStyle(AppTheme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
+            if configStore.config.alarmEnabled {
+                Divider()
+                    .padding(.vertical, 2)
+                Toggle("免确认直接执行（所有会话）", isOn: alarmAlwaysAllowedBinding)
+                    .font(.caption)
+                    .tint(AppTheme.toggleTint)
+            }
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(AppTheme.unselectedFill)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private var alarmAlwaysAllowedBinding: Binding<Bool> {
+        let alarmMutatingTools = [AgentSetAlarmTool.toolName, AgentCancelAlarmTool.toolName]
+        return Binding(
+            get: {
+                alarmMutatingTools.allSatisfy { configStore.config.alwaysAllowedTools.contains($0) }
+            },
+            set: { enabled in
+                if enabled {
+                    for name in alarmMutatingTools where !configStore.config.alwaysAllowedTools.contains(name) {
+                        configStore.config.alwaysAllowedTools.append(name)
+                    }
+                } else {
+                    configStore.config.alwaysAllowedTools.removeAll { alarmMutatingTools.contains($0) }
+                }
+            }
+        )
     }
 
     private var alarmStatusNote: String {

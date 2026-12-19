@@ -11,6 +11,7 @@ enum AgentPermissionDecision: Equatable, Sendable {
 enum AgentUserApprovalChoice: Sendable {
     case allowOnce
     case allowForSession
+    case allowAlways
     case deny
 }
 
@@ -25,7 +26,8 @@ protocol AgentPermissionEvaluating: Sendable {
     func evaluate(
         tool: AgentToolDefinition,
         arguments: AgentJSONValue,
-        sessionAllowedTools: Set<String>
+        sessionAllowedTools: Set<String>,
+        alwaysAllowedTools: Set<String>
     ) -> AgentPermissionDecision
 }
 
@@ -33,7 +35,8 @@ struct DefaultAgentPermissionPolicy: AgentPermissionEvaluating {
     func evaluate(
         tool: AgentToolDefinition,
         arguments: AgentJSONValue,
-        sessionAllowedTools: Set<String>
+        sessionAllowedTools: Set<String>,
+        alwaysAllowedTools: Set<String> = []
     ) -> AgentPermissionDecision {
         if tool.name == AgentWebFetchTool.toolName {
             guard AgentWebFetchTool.validatedURL(arguments) != nil else {
@@ -45,6 +48,9 @@ struct DefaultAgentPermissionPolicy: AgentPermissionEvaluating {
         case .readOnly:
             return .allow
         case .mutating:
+            if alwaysAllowedTools.contains(tool.name) {
+                return .allow
+            }
             if sessionAllowedTools.contains(tool.name) {
                 return .sessionAllow
             }

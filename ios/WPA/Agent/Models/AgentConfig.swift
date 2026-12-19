@@ -140,6 +140,7 @@ struct AgentConfig: Codable, Equatable, Sendable {
     var tavilyEnabled: Bool = false
     var webFetchEnabled: Bool = false
     var alarmEnabled: Bool = false
+    var alwaysAllowedTools: [String] = []
 
     init() {
         self.profiles = [
@@ -183,6 +184,7 @@ struct AgentConfig: Codable, Equatable, Sendable {
         self.tavilyEnabled = try c.decodeIfPresent(Bool.self, forKey: .tavilyEnabled) ?? false
         self.webFetchEnabled = try c.decodeIfPresent(Bool.self, forKey: .webFetchEnabled) ?? false
         self.alarmEnabled = try c.decodeIfPresent(Bool.self, forKey: .alarmEnabled) ?? false
+        self.alwaysAllowedTools = try c.decodeIfPresent([String].self, forKey: .alwaysAllowedTools) ?? []
     }
 
     static let defaultSystemPrompt = """

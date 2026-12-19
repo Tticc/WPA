@@ -140,8 +140,8 @@ ios/WPA/
 | 工具 | 权限类型 | 行为 |
 | --- | --- | --- |
 | `list_alarms` | 只读（自动放行） | 列出当前 WPA 创建并管理的系统闹钟及当前本地时间 |
-| `set_alarm` | 变更（首次需确认，可会话授权） | 支持相对延时（`after_minutes` / `after_seconds`）、指定日期一次性闹钟与本地时间单次/每日/每周重复闹钟 |
-| `cancel_alarm` | 变更（首次需确认，可会话授权） | 按 `alarm_id`（UUID）取消并删除 WPA 闹钟（响铃中自动尝试 `stop`） |
+| `set_alarm` | 变更（支持「始终允许」跨会话免确认） | 支持相对延时（`after_minutes` / `after_seconds`）、指定日期一次性闹钟与本地时间单次/每日/每周重复闹钟 |
+| `cancel_alarm` | 变更（支持「始终允许」跨会话免确认） | 按 `alarm_id`（UUID）取消并删除 WPA 闹钟（响铃中自动尝试 `stop`） |
 
 - 依赖 iOS 26.0+ 的原生 `AlarmKit`（无需付费 Entitlement，仅声明 `NSAlarmKitUsageDescription` 并走运行时授权）；低于 iOS 26 时工具返回明确提示。
 - 严守 SideStore 单 App ID 红线（无 Widget Extension）：**不使用** `AlarmConfiguration.timer(...)` / `countdownDuration` 等 Live Activity 倒计时模式；相对延时统一按当前时刻换算为 `Alarm.Schedule.fixed(targetDate)` 后以传统闹钟方式调度。

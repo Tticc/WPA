@@ -206,7 +206,7 @@ try await checkStop()
     let policy = DefaultAgentPermissionPolicy()
     func decision(_ raw: String) -> AgentPermissionDecision {
         policy.evaluate(tool: AgentWebFetchTool().definition, arguments: .object(["url": .string(raw)]),
-                        sessionAllowedTools: ["web_fetch"])
+                        sessionAllowedTools: ["web_fetch"], alwaysAllowedTools: ["web_fetch"])
     }
     for raw in ["file:///tmp", "https://localhost", "http://127.0.0.1", "http://198.18.0.59", "http://[::1]",
                 "http://2130706433", "https://name@example.org", "https://example.org:1234",
@@ -422,7 +422,7 @@ try await checkQueue()
 
 @MainActor func checkAlarms() async throws {
     let legacy = try JSONDecoder().decode(AgentConfig.self, from: Data("{}".utf8))
-    precondition(!legacy.alarmEnabled)
+    precondition(!legacy.alarmEnabled && legacy.alwaysAllowedTools.isEmpty)
 
     let runner = AgentRunner(), store = AgentSessionStore(), config = AgentConfigStore()
     SystemAgentAlarmBackend.shared.reset()
@@ -510,6 +510,21 @@ try await checkQueue()
     try await waitUntil { !runner.isRunning }
     let afterCancel = try await SystemAgentAlarmBackend.shared.listAlarms()
     precondition(afterCancel.isEmpty)
+
+    // 2.5 set_alarm 选择「始终允许」后，跨会话及新 Runner 实例均直接放行
+    precondition(runner.sendMessage("alarm-set", sessionStore: store, configStore: config))
+    try await waitUntil { runner.pendingApproval?.toolName == "set_alarm" }
+    runner.resolveApproval(.allowAlways)
+    try await waitUntil { !runner.isRunning }
+    precondition(config.config.alwaysAllowedTools.contains("set_alarm"))
+
+    let runner2 = AgentRunner(), store2 = AgentSessionStore()
+    runner2.syncTools(with: config)
+    precondition(runner2.sendMessage("alarm-set", sessionStore: store2, configStore: config))
+    try await waitUntil { !runner2.isRunning }
+    precondition(runner2.pendingApproval == nil)
+    let afterAlways = try await SystemAgentAlarmBackend.shared.listAlarms()
+    precondition(afterAlways.count == 2)
 
     // 4. 关闭开关后全部卸载
     config.config.alarmEnabled = false

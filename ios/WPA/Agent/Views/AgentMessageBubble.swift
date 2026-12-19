@@ -350,49 +350,70 @@ struct AgentApprovalCardView: View {
                     .lineLimit(4)
             }
 
-            HStack(spacing: 8) {
-                Button {
-                    onChoice(.allowOnce)
-                } label: {
-                    Text("允许一次")
-                        .font(.caption.weight(.semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .background(primaryActionBg)
-                        .foregroundStyle(primaryActionFg)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
-                .buttonStyle(.plain)
-
-                if approval.toolName != AgentWebFetchTool.toolName {
+            VStack(spacing: 8) {
+                HStack(spacing: 8) {
                     Button {
-                        onChoice(.allowForSession)
+                        onChoice(.allowOnce)
                     } label: {
-                        Text("本会话允许")
-                            .font(.caption.weight(.medium))
+                        Text("允许一次")
+                            .font(.caption.weight(.semibold))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 8)
-                            .background(AppTheme.cardBackground)
-                            .foregroundStyle(AppTheme.primaryText)
+                            .background(primaryActionBg)
+                            .foregroundStyle(primaryActionFg)
                             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .stroke(AppTheme.cardBorder, lineWidth: 1)
-                            )
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        onChoice(.deny)
+                    } label: {
+                        Text("拒绝")
+                            .font(.caption.weight(.medium))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .foregroundStyle(.red)
                     }
                     .buttonStyle(.plain)
                 }
 
-                Button {
-                    onChoice(.deny)
-                } label: {
-                    Text("拒绝")
-                        .font(.caption.weight(.medium))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .foregroundStyle(.red)
+                if approval.toolName != AgentWebFetchTool.toolName {
+                    HStack(spacing: 8) {
+                        Button {
+                            onChoice(.allowForSession)
+                        } label: {
+                            Text("本会话允许")
+                                .font(.caption.weight(.medium))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                                .background(AppTheme.cardBackground)
+                                .foregroundStyle(AppTheme.primaryText)
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .stroke(AppTheme.cardBorder, lineWidth: 1)
+                                )
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            onChoice(.allowAlways)
+                        } label: {
+                            Text("始终允许")
+                                .font(.caption.weight(.medium))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                                .background(AppTheme.cardBackground)
+                                .foregroundStyle(AppTheme.primaryText)
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .stroke(AppTheme.cardBorder, lineWidth: 1)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
-                .buttonStyle(.plain)
             }
         }
         .padding(14)
