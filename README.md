@@ -18,7 +18,7 @@
 
 - **Agent 对话与联网**：独立模块封装，支持应用内原生实时语音听写输入、Tavily 关键词搜索、逐次审批的静态网页读取（`web_fetch`，兼容代理 Fake-IP）与 iOS 26+ 原生系统闹钟管理（`AlarmKit`：`list_alarms` / `set_alarm` / `cancel_alarm`），生成期间支持排队、编辑与批量插入消息，正文支持 GFM 表格、多级列表与轻量 LaTeX 数学公式渲染，详见 [Agent 规划文档](docs/agent-plan.md)。
 - **Agent 搜书与入库**：在「Agent 设置 → 可用工具」开启 `zlibrary_search` 和 `zlibrary_download`（均默认关闭）。例如先说“搜《呐喊》，中文 EPUB 优先”，再说“下载第一个到书架”。核对版本并授权后，App 查重、上传私人 VPS 并刷新书架；手机离线缓存仍需在书架点「全本」。
-- **书架与永久离线阅读/听书**：支持 Z-Library 搜书导入（EPUB/TXT 流式上传 VPS 拆章）与 Safari 抓源；支持整本章节离线持久化到 iOS 沙盒、4 套护眼主题、熄屏后台听书（`AVSpeechSynthesizer` + `MPNowPlayingInfoCenter`）。
+- **书架与永久离线阅读/听书**：支持 Z-Library 搜书导入（EPUB/TXT 流式上传 VPS 拆章）与 Safari 抓源；支持整本章节离线持久化到 iOS 沙盒、4 套护眼主题、熄屏后台听书（`AVSpeechSynthesizer` + `MPNowPlayingInfoCenter`）。若导入中途退出，可在「设置 → 本机永久离线缓存 → 清理下载残留」删除 Z-Library 临时原文件，不影响离线章节或 VPS 书架。
 - **学习与 VPS 监控**：四六级背单词（本地早晚定时提醒 + Bark 推送 `wpa://` 直达）、中英翻译，以及通过 `GET /api/vps` 查看 Tailscale 服务端整机流量（vnStat）、实时速率和 CPU/内存/磁盘状态。
 - **单一 App ID 占用**：无任何多余 App Extension，SideStore 侧载仅占 **1 个** App ID 名额。
 

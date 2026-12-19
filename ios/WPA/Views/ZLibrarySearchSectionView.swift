@@ -230,7 +230,7 @@ struct ZLibrarySearchSectionView: View {
                         )
                 }
                 .buttonStyle(.plain)
-                .disabled(!isOnline || zlibService.isDownloadingAny)
+                .disabled(!isOnline || zlibService.downloadFilesBusy)
             case .idle:
                 if !item.isDirectlyImportable {
                     Text("暂不支持 \(item.normalizedExtension)")
@@ -256,7 +256,7 @@ struct ZLibrarySearchSectionView: View {
                         )
                     }
                     .buttonStyle(.plain)
-                    .disabled(!isOnline || zlibService.isDownloadingAny)
+                    .disabled(!isOnline || zlibService.downloadFilesBusy)
                 }
             }
         }

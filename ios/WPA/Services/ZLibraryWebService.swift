@@ -34,7 +34,18 @@ final class ZLibraryWebService: NSObject, ObservableObject, WKNavigationDelegate
 
     let webView: WKWebView
     @Published private var active: Operation?
+    @Published private(set) var isCleaningDownloads = false
     var isDownloadingAny: Bool { active?.item != nil }
+    var downloadFilesBusy: Bool { isDownloadingAny || isCleaningDownloads }
+
+    func cleanDownloadResidue() async throws -> ZLibraryDownloadFiles.CleanupResult {
+        guard !downloadFilesBusy else { throw ZLibraryServiceError.busy }
+        isCleaningDownloads = true
+        defer { isCleaningDownloads = false }
+        return try await Task.detached(priority: .utility) {
+            try ZLibraryDownloadFiles.clean()
+        }.value
+    }
 
     /// Identity, not book ID, distinguishes retries. Only the active operation may
     /// change the shared WebView, resolve its caller, or advance to upload.
@@ -106,7 +117,9 @@ final class ZLibraryWebService: NSObject, ObservableObject, WKNavigationDelegate
     ) async throws -> T {
         try await withTaskCancellationHandler {
             try Task.checkCancellation()
-            guard active == nil, !needsUserVerification else { throw ZLibraryServiceError.busy }
+            guard active == nil, !needsUserVerification, op.item == nil || !isCleaningDownloads else {
+                throw ZLibraryServiceError.busy
+            }
             return try await withCheckedThrowingContinuation { continuation in
                 install { continuation.resume(with: $0) }
                 start(op, url: url)
@@ -158,8 +171,8 @@ final class ZLibraryWebService: NSObject, ObservableObject, WKNavigationDelegate
         item: ZLibraryBookItem, zLibraryBaseURL: String, serverBaseURL: String,
         onImported: @escaping @MainActor (EbookImportResponse) async -> Void
     ) {
-        if let op = active {
-            if !op.agent, op.item?.id == item.id { return }
+        if let op = active, !op.agent, op.item?.id == item.id { return }
+        guard active == nil, !isCleaningDownloads else {
             downloadPhaseByBookId[item.id] = .failed(ZLibraryServiceError.busy.rawValue)
             return
         }
@@ -446,7 +459,7 @@ final class ZLibraryWebService: NSObject, ObservableObject, WKNavigationDelegate
         // Do not let the server infer a different format for extensionless names.
         let filename = op.agent && ext.isEmpty && !required.isEmpty ? "book.\(required)" : name
         op.filename = filename.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
-        let dest = FileManager.default.temporaryDirectory.appendingPathComponent("zlib_\(UUID().uuidString)")
+        let dest = ZLibraryDownloadFiles.destination()
         op.tempURL = dest
         completionHandler(dest)
     }

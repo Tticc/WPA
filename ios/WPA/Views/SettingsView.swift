@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 
 struct SettingsView: View {
+    let zlibService: ZLibraryWebService
     @EnvironmentObject private var settings: ReaderSettings
     @EnvironmentObject private var localStore: LocalStore
     @ObservedObject private var updater = AppUpdater.shared
@@ -176,6 +177,7 @@ struct SettingsView: View {
                     Button("清空所有本机离线小说缓存", role: .destructive) {
                         showClearAlert = true
                     }
+                    DownloadCleanupRow(service: zlibService)
                 }
                 .listRowBackground(AppTheme.cardBackground)
 
@@ -440,6 +442,47 @@ struct SettingsView: View {
         healthResult = ok ? "连接成功 (\(ms) ms)" : "连接失败，请检查 Tailscale"
         if ok {
             await loadBarkConfig()
+        }
+    }
+}
+
+private struct DownloadCleanupRow: View {
+    @ObservedObject var service: ZLibraryWebService
+    @State private var message = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button("清理下载残留") {
+                Task { await clean() }
+            }
+            .disabled(service.downloadFilesBusy)
+            Text(status)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .onChange(of: service.isDownloadingAny) { _, downloading in
+            if downloading { message = "" }
+        }
+    }
+
+    private var status: String {
+        if service.isCleaningDownloads { return "正在清理…" }
+        if service.isDownloadingAny { return "Z-Library 正在导入书籍，请稍后再清理。" }
+        return message.isEmpty ? "仅删除 Z-Library 临时原文件，不影响离线章节和 VPS 书架。" : message
+    }
+
+    private func clean() async {
+        do {
+            let result = try await service.cleanDownloadResidue()
+            if result.removed == 0 && result.failed == 0 {
+                message = "未发现下载残留。"
+                return
+            }
+            let size = ByteCountFormatter.string(fromByteCount: result.bytes, countStyle: .file)
+            message = "已清理 \(result.removed) 个文件，共 \(size)。"
+            if result.failed > 0 { message += "另有 \(result.failed) 个文件清理失败，请重试。" }
+        } catch {
+            message = "清理失败，请稍后重试。"
         }
     }
 }

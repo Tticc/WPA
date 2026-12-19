@@ -30,7 +30,7 @@ struct ContentView: View {
                     .accessibilityHidden(selectedTab != .learning)
                     .zIndex(selectedTab == .learning ? 1 : 0)
 
-                SettingsView()
+                SettingsView(zlibService: zlibService)
                     .opacity(selectedTab == .settings ? 1 : 0)
                     .allowsHitTesting(selectedTab == .settings)
                     .accessibilityHidden(selectedTab != .settings)
