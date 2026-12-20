@@ -2,6 +2,15 @@ import Foundation
 import SwiftUI
 import WebKit
 
+enum ZLibrarySearchVerdict: Equatable {
+    case results([ZLibraryBookItem])
+    case confirmedEmpty
+    case waiting
+    case blocked
+    case httpError
+    case unconfirmed
+}
+
 extension ZLibraryWebService {
     func buildSearchURL(baseURL: String, query: String) -> URL? {
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
@@ -18,6 +27,41 @@ extension ZLibraryWebService {
               ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
               url.host?.isEmpty == false, url.user == nil, url.password == nil else { return nil }
         return url
+    }
+
+    func classifySearchState(
+        _ state: [String: Any]?,
+        expectedURL: URL,
+        statusCode: Int?,
+        emptyTicks: Int,
+        noResultStreak: Int
+    ) -> ZLibrarySearchVerdict {
+        guard let state else { return .waiting }
+        if state["blocked"] as? Bool == true { return .blocked }
+        let items = parseSearchItems(from: state, fallbackBase: expectedURL) ?? []
+        if !items.isEmpty { return .results(items) }
+        guard state["readyState"] as? String == "complete" else { return .waiting }
+        if let statusCode, !(200...299).contains(statusCode) {
+            return emptyTicks >= 3 ? .httpError : .waiting
+        }
+        let isSearchPath = (state["isSearchPath"] as? Bool) ?? false
+        let hasSearchShell = (state["hasSearchShell"] as? Bool) ?? false
+        let hasNoResultContainer = (state["hasNoResultContainer"] as? Bool) ?? false
+        let noResults = (state["noResults"] as? Bool) ?? false
+        let rawCardCount = (state["rawCardCount"] as? Int) ?? 0
+        let rawBookLinkCount = (state["rawBookLinkCount"] as? Int) ?? 0
+        let bodyLength = (state["bodyLength"] as? Int) ?? 0
+        if isSearchPath,
+           (hasSearchShell || hasNoResultContainer),
+           noResults,
+           rawCardCount == 0,
+           rawBookLinkCount == 0,
+           bodyLength >= 20,
+           noResultStreak >= 2 {
+            return .confirmedEmpty
+        }
+        let maxEmptyTicks = (rawCardCount > 0 || rawBookLinkCount > 0) ? 12 : 10
+        return emptyTicks >= maxEmptyTicks ? .unconfirmed : .waiting
     }
 
     func parseSearchItems(from state: [String: Any]?, fallbackBase: URL) -> [ZLibraryBookItem]? {
@@ -87,10 +131,42 @@ extension ZLibraryWebService {
     (() => {
       const title = document.title || '';
       const bodyText = (document.body && document.body.innerText) || '';
-      const blocked = /diamwall|access denied|just a moment|attention required|verify/i.test(title)
-        || !!document.querySelector('#verification, iframe[src*="diamwall"], iframe[src*="turnstile"], #cf-challenge-running');
-      const noResults = /没有找到|未找到|nothing found|no books found|0 results/i.test(bodyText)
-        && document.querySelectorAll('a[href*="/book/"]').length === 0;
+      const pageURL = location.href || '';
+      const blocked = /diamwall|access denied|just a moment|attention required|verify you are human|checking your browser|security check|安全验证|请稍候|人机验证/i.test(title)
+        || /diamwall|verify you are human|checking your browser|enable javascript and cookies/i.test(bodyText.slice(0, 1200))
+        || !!document.querySelector('#verification, iframe[src*="diamwall"], iframe[src*="turnstile"], iframe[src*="hcaptcha"], iframe[src*="recaptcha"], #cf-challenge-running, #challenge-form');
+
+      let isSearchPath = false;
+      try {
+        const parsed = new URL(pageURL);
+        isSearchPath = (parsed.protocol === 'http:' || parsed.protocol === 'https:')
+          && /^\/s(?:\/|$)/i.test(parsed.pathname);
+      } catch (_) {
+        isSearchPath = /^\/s(?:\/|$)/i.test(location.pathname || '');
+      }
+
+      const cardNodes = document.querySelectorAll('z-bookcard');
+      const allBookLinkNodes = document.querySelectorAll('a[href*="/book/"]');
+      const resultBookLinkNodes = Array.from(allBookLinkNodes).filter((a) => {
+        const href = a.getAttribute('href') || '';
+        return href && !href.includes('dsource=recommend') && !href.includes('dsource=mostpopular');
+      });
+      const hasSearchShell = !!document.querySelector('form[action*="/s"], input[name="q"], #searchFieldx, .search-form, .searchInput, #searchResultBox, .search-results, .resItemTable');
+      const noResultContainer = document.querySelector('.notFound, .not-found, .no-results, #searchResultBox .notFound, .search-empty, .empty-results');
+      const hasNoResultContainer = !!noResultContainer;
+      const resultRoot = document.querySelector('#searchResultBox, .search-results, .resItemTable, main');
+      const resultText = (
+        (noResultContainer && noResultContainer.innerText)
+        || (resultRoot && resultRoot.innerText)
+        || (hasSearchShell ? bodyText : '')
+        || ''
+      ).trim();
+      const strictNoResultsRe = /(?:nothing\s+found|no\s+books?\s+found|no\s+results?\s+(?:found|for)|0\s+results?\b|没有找到相关|未找到相关|没有找到匹配|未找到匹配|暂无相关|没有找到任何|未找到任何|找不到相关|搜不到相关|nothing\s+matched|did\s+not\s+match\s+any)/i;
+      const noResults = isSearchPath
+        && !blocked
+        && cardNodes.length === 0
+        && resultBookLinkNodes.length === 0
+        && (hasNoResultContainer || strictNoResultsRe.test(resultText.slice(0, 2000)));
 
       const items = [];
       const seen = new Set();
@@ -102,7 +178,7 @@ extension ZLibraryWebService {
         items.push(obj);
       };
 
-      for (const card of document.querySelectorAll('z-bookcard')) {
+      for (const card of cardNodes) {
         const href = card.getAttribute('href') || (card.querySelector('a[href*="/book/"]') || {}).getAttribute?.('href') || '';
         const mId = href.match(/\/book\/([^\/?#]+)/);
         const bookId = card.getAttribute('id') || (mId ? mId[1] : '');
@@ -116,9 +192,8 @@ extension ZLibraryWebService {
         addItem({ bookId, title: bookTitle, author, publisher: pub, year, language: lang, fileExtension: ext, fileSize: size, detailURL: href });
       }
 
-      for (const a of document.querySelectorAll('a[href*="/book/"]')) {
+      for (const a of resultBookLinkNodes) {
         const href = a.getAttribute('href') || '';
-        if (!href || href.includes('dsource=recommend') || href.includes('dsource=mostpopular')) continue;
         const mId = href.match(/\/book\/([^\/?#]+)/);
         const bookId = mId ? mId[1] : '';
         if (seen.has(bookId || href)) continue;
@@ -147,8 +222,15 @@ extension ZLibraryWebService {
 
       return JSON.stringify({
         readyState: document.readyState,
+        pageURL,
         blocked,
+        isSearchPath,
+        hasSearchShell,
+        hasNoResultContainer,
         noResults,
+        rawCardCount: cardNodes.length,
+        rawBookLinkCount: resultBookLinkNodes.length,
+        bodyLength: bodyText.trim().length,
         items: items.slice(0, 25)
       });
     })()

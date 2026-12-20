@@ -87,19 +87,33 @@ struct ZLibrarySearchSectionView: View {
                 }
                 .padding(.vertical, 4)
             } else if zlibService.searchResults.isEmpty {
-                HStack {
+                VStack(alignment: .leading, spacing: 8) {
                     Text("Z-Library 未找到相关书籍")
                         .font(.subheadline)
                         .foregroundStyle(AppTheme.secondaryText)
-                    Spacer()
-                    Button("打开验证页") {
-                        zlibService.openVerificationSheet(reason: "查看 Z-Library 实际加载页面")
+                    HStack(spacing: 10) {
+                        Button("重试搜索") {
+                            onTriggerSearch()
+                        }
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(AppTheme.softPillBackground)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .buttonStyle(.plain)
+
+                        Button("打开验证页") {
+                            zlibService.openVerificationSheet(reason: "查看 Z-Library 实际加载页面")
+                        }
+                        .font(.caption.weight(.medium))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(AppTheme.unselectedFill)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .buttonStyle(.plain)
                     }
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.positiveText)
-                    .buttonStyle(.plain)
                 }
-                .padding(.vertical, 6)
+                .padding(.vertical, 4)
             } else {
                 ForEach(zlibService.searchResults) { item in
                     resultRow(item)

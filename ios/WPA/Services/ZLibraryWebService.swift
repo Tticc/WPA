@@ -11,6 +11,8 @@ enum ZLibraryServiceError: String, LocalizedError {
     case navigation = "访问 Z-Library 失败，请检查连接或切换域名"
     case verificationCancelled = "已取消 Z-Library 验证"
     case timeout = "Z-Library 操作超时，请检查连接或重新验证"
+    case httpError = "Z-Library 站点返回异常状态，请稍后重试、切换域名或打开验证页"
+    case unconfirmedEmpty = "未能确认 Z-Library 搜索结果（可能受网络、加载或验证影响），请重试或打开验证页"
     case limit = "Z-Library 提示已达到当前访客每日下载限额"
     case login = "该资源要求登录 Z-Library 账号后才可下载"
     case wrongBook = "详情页与所选书籍不一致，已停止下载"
@@ -61,6 +63,7 @@ final class ZLibraryWebService: NSObject, ObservableObject, WKNavigationDelegate
         var uploading = false
         var navigation: WKNavigation?
         var committed = false
+        var mainFrameStatusCode: Int?
         var downloadURL: URL?
         var responseURL: URL?
         var download: WKDownload?
@@ -229,6 +232,9 @@ final class ZLibraryWebService: NSObject, ObservableObject, WKNavigationDelegate
         active = op
         closeVerification()
         webView.stopLoading()
+        if op.item == nil {
+            DebugLogStore.log("ZLIB", "开始\(op.agent ? "Agent" : "手动")搜索")
+        }
         op.navigation = webView.load(URLRequest(url: url))
         op.deadline = Task { [weak self, weak op] in
             guard let op else { return }
@@ -273,7 +279,7 @@ final class ZLibraryWebService: NSObject, ObservableObject, WKNavigationDelegate
     // MARK: - Search / detail / download response
 
     private func poll(_ op: Operation, url: URL) async throws {
-        var ticks = 0, blocked = 0, empty = 0
+        var ticks = 0, blocked = 0, empty = 0, noResultStreak = 0
         while active === op, op.responseURL == nil {
             try await Task.sleep(for: .milliseconds(800))
             guard active === op, op.responseURL == nil else { return }
@@ -284,6 +290,59 @@ final class ZLibraryWebService: NSObject, ObservableObject, WKNavigationDelegate
             let state = op.committed ? await evaluate(script) : nil
             guard active === op, op.responseURL == nil else { return }
             guard navigation === op.navigation else { continue }
+            let complete = state?["readyState"] as? String == "complete"
+            if op.item == nil {
+                if complete {
+                    empty += 1
+                    noResultStreak = (state?["noResults"] as? Bool == true) ? (noResultStreak + 1) : 0
+                } else {
+                    empty = 0
+                    noResultStreak = 0
+                }
+                switch classifySearchState(
+                    state,
+                    expectedURL: url,
+                    statusCode: op.mainFrameStatusCode,
+                    emptyTicks: empty,
+                    noResultStreak: noResultStreak
+                ) {
+                case .blocked:
+                    empty = 0
+                    noResultStreak = 0
+                    blocked += 1
+                    if blocked >= 4, !needsUserVerification {
+                        DebugLogStore.log("ZLIB", "搜索触发验证页 status=\(op.mainFrameStatusCode.map(String.init) ?? "nil")")
+                        showVerification("Z-Library 需要安全验证，完成后将自动继续。关闭将取消操作。")
+                    }
+                    continue
+                case .results(let items):
+                    logSearchOutcome("results(\(items.count))", op: op, state: state, ticks: ticks + 1, empty: empty)
+                    release(op)
+                    op.onSearch?(.success(items))
+                    op.onSearch = nil
+                    return
+                case .confirmedEmpty:
+                    logSearchOutcome("confirmedEmpty", op: op, state: state, ticks: ticks + 1, empty: empty)
+                    release(op)
+                    op.onSearch?(.success([]))
+                    op.onSearch = nil
+                    return
+                case .httpError:
+                    logSearchOutcome("httpError", op: op, state: state, ticks: ticks + 1, empty: empty)
+                    throw ZLibraryServiceError.httpError
+                case .unconfirmed:
+                    logSearchOutcome("unconfirmed", op: op, state: state, ticks: ticks + 1, empty: empty)
+                    throw ZLibraryServiceError.unconfirmedEmpty
+                case .waiting:
+                    blocked = 0
+                    ticks += 1
+                    if ticks >= 32 {
+                        logSearchOutcome("timeout", op: op, state: state, ticks: ticks, empty: empty)
+                        throw ZLibraryServiceError.timeout
+                    }
+                    continue
+                }
+            }
             if state?["blocked"] as? Bool == true {
                 blocked += 1
                 if blocked >= 4, !needsUserVerification {
@@ -293,7 +352,6 @@ final class ZLibraryWebService: NSObject, ObservableObject, WKNavigationDelegate
             }
             blocked = 0
             ticks += 1
-            let complete = state?["readyState"] as? String == "complete"
             if let item = op.item {
                 if let message = state?["limitMessage"] as? String, !message.isEmpty {
                     throw message.contains("登录") ? ZLibraryServiceError.login : ZLibraryServiceError.limit
@@ -325,18 +383,24 @@ final class ZLibraryWebService: NSObject, ObservableObject, WKNavigationDelegate
                     (state?["links"] as? [[String: Any]])?.isEmpty == false {
                     throw ZLibraryServiceError.unsupported
                 }
-            } else {
-                let items = parseSearchItems(from: state, fallbackBase: url) ?? []
-                if complete { empty += 1 }
-                if !items.isEmpty || (complete && (state?["noResults"] as? Bool == true || empty >= 6)) {
-                    release(op)
-                    op.onSearch?(.success(items))
-                    op.onSearch = nil
-                    return
-                }
             }
             if ticks >= 32 { throw ZLibraryServiceError.timeout }
         }
+    }
+
+    private func logSearchOutcome(_ outcome: String, op: Operation, state: [String: Any]?, ticks: Int, empty: Int) {
+        let status = op.mainFrameStatusCode.map(String.init) ?? "nil"
+        let ready = state?["readyState"] as? String ?? "nil"
+        let isSearch = (state?["isSearchPath"] as? Bool) ?? false
+        let hasShell = (state?["hasSearchShell"] as? Bool) ?? false
+        let noResult = (state?["noResults"] as? Bool) ?? false
+        let cards = (state?["rawCardCount"] as? Int) ?? -1
+        let links = (state?["rawBookLinkCount"] as? Int) ?? -1
+        let bodyLen = (state?["bodyLength"] as? Int) ?? -1
+        DebugLogStore.log(
+            "ZLIB",
+            "搜索结束 \(outcome) · status=\(status) ready=\(ready) search=\(isSearch) shell=\(hasShell) noRes=\(noResult) cards=\(cards) links=\(links) body=\(bodyLen) ticks=\(ticks) empty=\(empty)"
+        )
     }
 
     private func evaluate(_ script: String) async -> [String: Any]? {
@@ -348,6 +412,16 @@ final class ZLibraryWebService: NSObject, ObservableObject, WKNavigationDelegate
     }
 
     // MARK: - WKNavigationDelegate
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        guard let navigation, let op = active, op.item == nil, op.responseURL == nil else { return }
+        // Track client-side JS/meta redirects during search or verification without
+        // accepting stale callbacks from an uncommitted previous load.
+        guard op.committed || op.navigation === navigation else { return }
+        op.navigation = navigation
+        op.committed = false
+        op.mainFrameStatusCode = nil
+    }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         guard let navigation, let op = active, op.navigation === navigation else { return }
@@ -367,6 +441,9 @@ final class ZLibraryWebService: NSObject, ObservableObject, WKNavigationDelegate
         let ns = error as NSError
         // A policy handoff to WKDownload interrupts navigation normally.
         if (ns.domain == "WebKitErrorDomain" && ns.code == 102) || ns.code == NSURLErrorCancelled { return }
+        if op.item == nil {
+            DebugLogStore.log("ZLIB", "搜索导航失败 domain=\(ns.domain) code=\(ns.code)")
+        }
         cancel(op, error: ZLibraryServiceError.navigation)
     }
 
@@ -392,6 +469,9 @@ final class ZLibraryWebService: NSObject, ObservableObject, WKNavigationDelegate
         decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void
     ) {
         let http = navigationResponse.response as? HTTPURLResponse
+        if navigationResponse.isForMainFrame, let op = active, op.responseURL == nil, let http {
+            op.mainFrameStatusCode = http.statusCode
+        }
         let disp = (http?.value(forHTTPHeaderField: "Content-Disposition") ?? "").lowercased()
         let mime = (http?.mimeType ?? "").lowercased()
         let ebook = mime.contains("epub") || mime == "application/octet-stream"

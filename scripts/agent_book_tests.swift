@@ -56,6 +56,41 @@ struct Book { let bookKey: String }
                           ["bookId": "2", "title": "重复", "detailURL": "/book/2/abc"]]]
     let parsed = service.parseSearchItems(from: page, fallbackBase: source)
     precondition(parsed?.count == 1 && parsed?.first?.detailURL == "https://books.example/book/2/abc")
+    // Verify three-state search classification distinguishes real vs. false empty results.
+    let searchURL = URL(string: "https://books.example/s/%E4%B8%87%E5%8E%86")!
+    let emptyBase: [String: Any] = [
+        "readyState": "complete", "blocked": false, "isSearchPath": true, "hasSearchShell": true,
+        "hasNoResultContainer": false, "noResults": false, "rawCardCount": 0, "rawBookLinkCount": 0,
+        "bodyLength": 120, "items": [[String: Any]](),
+    ]
+    // Incomplete or non-empty states must keep waiting / return results.
+    precondition(service.classifySearchState(nil, expectedURL: searchURL, statusCode: 200, emptyTicks: 20, noResultStreak: 5) == .waiting)
+    let withResults = service.classifySearchState(page, expectedURL: searchURL, statusCode: 200, emptyTicks: 1, noResultStreak: 0)
+    if case .results(let found) = withResults { precondition(found.count == 1) } else { fatalError("expected results") }
+    // Blocked challenge takes precedence even on HTTP 403/503.
+    var blockedState = emptyBase; blockedState["blocked"] = true
+    precondition(service.classifySearchState(blockedState, expectedURL: searchURL, statusCode: 403, emptyTicks: 12, noResultStreak: 5) == .blocked)
+    // Non-2xx non-blocked page becomes httpError instead of empty results.
+    precondition(service.classifySearchState(emptyBase, expectedURL: searchURL, statusCode: 502, emptyTicks: 2, noResultStreak: 0) == .waiting)
+    precondition(service.classifySearchState(emptyBase, expectedURL: searchURL, statusCode: 502, emptyTicks: 3, noResultStreak: 0) == .httpError)
+    // Plain complete page without explicit noResults is unconfirmed (not confirmedEmpty).
+    precondition(service.classifySearchState(emptyBase, expectedURL: searchURL, statusCode: 200, emptyTicks: 9, noResultStreak: 0) == .waiting)
+    precondition(service.classifySearchState(emptyBase, expectedURL: searchURL, statusCode: 200, emptyTicks: 10, noResultStreak: 0) == .unconfirmed)
+    // Confirmed empty requires search path, shell/container, no cards/links, body, and >=2 ticks.
+    var noRes = emptyBase; noRes["noResults"] = true
+    precondition(service.classifySearchState(noRes, expectedURL: searchURL, statusCode: 200, emptyTicks: 1, noResultStreak: 1) == .waiting)
+    precondition(service.classifySearchState(noRes, expectedURL: searchURL, statusCode: 200, emptyTicks: 2, noResultStreak: 2) == .confirmedEmpty)
+    // Dedicated no-result container also works even if search shell selector didn't match.
+    var noResContainer = noRes; noResContainer["hasSearchShell"] = false; noResContainer["hasNoResultContainer"] = true
+    precondition(service.classifySearchState(noResContainer, expectedURL: searchURL, statusCode: 200, emptyTicks: 2, noResultStreak: 2) == .confirmedEmpty)
+    // Non-search path (e.g. redirect to home/login) must never confirm empty.
+    var homeNoRes = noRes; homeNoRes["isSearchPath"] = false
+    precondition(service.classifySearchState(homeNoRes, expectedURL: searchURL, statusCode: 200, emptyTicks: 5, noResultStreak: 5) == .waiting)
+    precondition(service.classifySearchState(homeNoRes, expectedURL: searchURL, statusCode: 200, emptyTicks: 10, noResultStreak: 5) == .unconfirmed)
+    // Presence of <z-bookcard> nodes blocks confirmedEmpty and extends waiting.
+    var unhydrated = noRes; unhydrated["rawCardCount"] = 3
+    precondition(service.classifySearchState(unhydrated, expectedURL: searchURL, statusCode: 200, emptyTicks: 11, noResultStreak: 5) == .waiting)
+    precondition(service.classifySearchState(unhydrated, expectedURL: searchURL, statusCode: 200, emptyTicks: 12, noResultStreak: 5) == .unconfirmed)
     let bridge = ZLibraryAgentBridge(service: service, settings: settings)
     let runner = AgentRunner(bookProvider: bridge), config = AgentConfigStore(), store = AgentSessionStore()
     config.isTavilyReady = false
