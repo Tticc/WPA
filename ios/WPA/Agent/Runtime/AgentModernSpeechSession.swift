@@ -61,13 +61,15 @@ struct AgentModernSpeechPrepared {
 @available(iOS 26.0, *)
 final class AgentModernSpeechSession: @unchecked Sendable {
     private let transcriber: SpeechTranscriber
+    private let audioFormat: AVAudioFormat
     private let lock = NSLock()
     private var analyzer: SpeechAnalyzer?
     private var inputSink: ModernInputSink?
     private var resultsTask: Task<Void, Never>?
 
-    init(transcriber: SpeechTranscriber) {
+    init(transcriber: SpeechTranscriber, audioFormat: AVAudioFormat) {
         self.transcriber = transcriber
+        self.audioFormat = audioFormat
     }
 
     /// 仅当模型已本地就绪时立即返回可用会话配置；若仅受支持或正在下载则后台预热并返回 nil 无缝回退旧引擎。
@@ -86,7 +88,7 @@ final class AgentModernSpeechSession: @unchecked Sendable {
         let transcriber = SpeechTranscriber(
             locale: locale,
             transcriptionOptions: [],
-            reportingOptions: [.volatileResults],
+            reportingOptions: [.volatileResults, .fastResults],
             attributeOptions: []
         )
 
@@ -163,6 +165,7 @@ final class AgentModernSpeechSession: @unchecked Sendable {
         lock.unlock()
 
         do {
+            try await activeAnalyzer.prepareToAnalyze(in: audioFormat)
             try await activeAnalyzer.start(inputSequence: stream)
         } catch {
             sink.finish()

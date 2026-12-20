@@ -228,7 +228,10 @@ final class AgentVoiceInputController: ObservableObject {
             return false
         }
 
-        let session = AgentModernSpeechSession(transcriber: prepared.transcriber)
+        let session = AgentModernSpeechSession(
+            transcriber: prepared.transcriber,
+            audioFormat: prepared.audioFormat
+        )
         let yieldBuffer: @Sendable (AVAudioPCMBuffer) -> Void
         do {
             yieldBuffer = try await session.start(
