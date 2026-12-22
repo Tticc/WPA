@@ -356,11 +356,11 @@ struct AgentView: View {
                     }
                     .buttonStyle(.plain)
 
-                    if let summary = sessionStore.currentSession.compactedSummary, !summary.isEmpty {
+                    if sessionStore.currentSession.activeSummary != nil {
                         HStack(spacing: 6) {
                             Image(systemName: "archivebox")
                                 .font(.caption2)
-                            Text("较早对话已自动压缩摘要以节省上下文")
+                            Text("较早对话已压缩为摘要，原文仍保留")
                                 .font(.caption2)
                         }
                         .foregroundStyle(AppTheme.secondaryText)
@@ -406,7 +406,9 @@ struct AgentView: View {
                         .id(msg.id)
                     }
 
-                    if runner.isRunning && runner.continuingMessageId == nil {
+                    if runner.isCompacting {
+                        ProgressView("正在压缩上下文…").font(.caption)
+                    } else if runner.isRunning && runner.continuingMessageId == nil {
                         let liveMsg = AgentMessage(
                             id: "__streaming__",
                             role: .assistant,
@@ -601,6 +603,13 @@ struct AgentView: View {
             }
 
             if !runner.isRunning && !isEditing && sessionStore.currentSession.messages.contains(where: { $0.role == .user }) {
+                if runner.contextOverflow && runner.canCompact(sessionStore.currentSession) {
+                    Button("压缩并重试") {
+                        runner.compress(sessionStore: sessionStore, configStore: configStore, retry: true)
+                    }
+                    .font(.caption.bold())
+                    .buttonStyle(.bordered)
+                }
                 let canContinue = sessionStore.currentSession.messages.last?.isIncomplete == true
                 Button {
                     if canContinue {

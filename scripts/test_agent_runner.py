@@ -24,9 +24,11 @@ class AgentRunnerTests(unittest.TestCase):
             AGENT.parent / "Services" / "ZLibraryAgentBridge.swift",
         ]
         sources += [AGENT / "Runtime" / f"Agent{name}.swift" for name in (
-            "Tool", "PermissionPolicy", "PromptBuilder", "HookPipeline", "ContextCompactor", "Runner"
+            "Tool", "PermissionPolicy", "PromptBuilder", "HookPipeline", "LLMErrorParser",
+            "ContextCompactor", "Runner", "Runner+Context"
         )]
-        sources.extend([HERE / "agent_runner_tests.swift", HERE / "agent_book_tests.swift"])
+        sources.extend([HERE / "agent_runner_tests.swift", HERE / "agent_book_tests.swift",
+                        HERE / "agent_context_tests.swift"])
         program = "\n".join(path.read_text(encoding="utf-8") for path in sources)
         services = AGENT.parent / "Services"
         service = (services / "ZLibraryWebService.swift").read_text(encoding="utf-8")

@@ -46,6 +46,11 @@
     precondition(reloaded.config.requestOptions(for: "gpt-5").temperature == nil)
     precondition(reloaded.config.requestOptions(for: "gpt-4o-mini").effort == nil)
     var options = reloaded.config.requestOptions(for: "gpt-5")
+    precondition((options.fields["stream_options"] as? [String: Bool])?["include_usage"] == true)
+    precondition(options.downgrade(status: 422, message: "unsupported stream_options.include_usage"))
+    precondition(options.fields["stream_options"] == nil)
+    reloaded.config.streamEnabled = false
+    precondition(reloaded.config.requestOptions(for: "gpt-5").fields["stream_options"] == nil)
     precondition(!options.downgrade(status: 429, message: "unsupported reasoning_effort"))
     precondition(!options.downgrade(status: 400, message: "invalid model"))
     let failure = AgentLLMErrorParser.parseEmbeddedError(errorObject: ["status_code": "422", "message": "unknown reasoning_effort"])

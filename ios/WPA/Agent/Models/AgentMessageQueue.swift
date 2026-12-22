@@ -38,6 +38,10 @@ extension AgentSession {
             guard let index = messages.firstIndex(where: { $0.id == id && $0.role == .user }) else { return false }
             messages.removeSubrange(index...)
             compactedSummary = nil
+            compactedThroughID = nil
+            compactionCount = 0
+            promptAdjustment = nil
+            adjustmentModel = nil
         }
         queuedMessages.removeAll { ids.contains($0.id) }
         messages.append(AgentMessage(role: .user, content: text))

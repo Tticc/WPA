@@ -49,7 +49,7 @@ extension AgentConfig {
         let noSampling = thinking || reasoningOnly || name.hasPrefix("gpt-5") ||
             ["o1", "o3", "o4"].contains { name.hasPrefix($0) }
         return AgentRequestOptions(effort: value, thinking: thinking, replayReasoning: thinking || reasoningOnly,
-                                   temperature: noSampling ? nil : temperature)
+                                   temperature: noSampling ? nil : temperature, streamUsage: streamEnabled)
     }
 }
 
@@ -58,10 +58,14 @@ struct AgentRequestOptions: Sendable {
     let thinking: Bool
     let replayReasoning: Bool
     let temperature: Double?
+    let streamUsage: Bool
     var disabled = Set<String>()
 
     var fields: [String: Any] {
         var result: [String: Any] = [:]
+        if streamUsage && !disabled.contains("stream_options") {
+            result["stream_options"] = ["include_usage": true]
+        }
         if let effort, !disabled.contains("reasoning_effort") { result["reasoning_effort"] = effort }
         if thinking, !disabled.contains("thinking") { result["thinking"] = ["type": "enabled"] }
         if let temperature, !disabled.contains("temperature") { result["temperature"] = temperature }
@@ -74,6 +78,9 @@ struct AgentRequestOptions: Sendable {
         let rejection = ["unsupported", "not supported", "does not support", "not allowed", "unknown", "unrecognized",
                          "unexpected", "not permitted", "invalid", "only supports", "extra_forbidden", "不支持", "无效"]
         guard rejection.contains(where: text.contains) else { return false }
+        if fields["stream_options"] != nil && (text.contains("stream_options") || text.contains("include_usage")) {
+            return disabled.insert("stream_options").inserted
+        }
         for field in ["reasoning_effort", "thinking", "temperature"] where fields[field] != nil && text.contains(field) {
             return disabled.insert(field).inserted
         }

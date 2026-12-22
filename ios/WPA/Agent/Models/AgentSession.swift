@@ -53,6 +53,19 @@ struct AgentSession: Identifiable, Codable, Equatable, Sendable {
     var messages: [AgentMessage]
     var queuedMessages: [AgentQueuedMessage] = []
     var compactedSummary: String?
+    var compactedThroughID: String?
+    var compactionCount = 0
+    var promptAdjustment: Int?
+    var adjustmentModel: String?
+
+    // 旧版摘要没有边界，下一次请求从完整本地记录重新计算。
+    var contextStart: Int {
+        guard compactedSummary?.isEmpty == false, let compactedThroughID,
+              let index = messages.firstIndex(where: { $0.id == compactedThroughID }) else { return 0 }
+        return index + 1
+    }
+
+    var activeSummary: String? { contextStart > 0 ? compactedSummary : nil }
     var systemPromptId: String
     var systemPromptName: String
     var systemPromptText: String
@@ -91,6 +104,10 @@ struct AgentSession: Identifiable, Codable, Equatable, Sendable {
         messages = try c.decodeIfPresent([AgentMessage].self, forKey: .messages) ?? []
         queuedMessages = try c.decodeIfPresent([AgentQueuedMessage].self, forKey: .queuedMessages) ?? []
         compactedSummary = try c.decodeIfPresent(String.self, forKey: .compactedSummary)
+        compactedThroughID = try c.decodeIfPresent(String.self, forKey: .compactedThroughID)
+        compactionCount = try c.decodeIfPresent(Int.self, forKey: .compactionCount) ?? 0
+        promptAdjustment = try c.decodeIfPresent(Int.self, forKey: .promptAdjustment)
+        adjustmentModel = try c.decodeIfPresent(String.self, forKey: .adjustmentModel)
         systemPromptId = try c.decodeIfPresent(String.self, forKey: .systemPromptId) ?? AgentSystemPromptTemplate.generalId
         systemPromptName = try c.decodeIfPresent(String.self, forKey: .systemPromptName) ?? "通用助手"
         systemPromptText = try c.decodeIfPresent(String.self, forKey: .systemPromptText) ?? AgentConfig.defaultSystemPrompt
@@ -158,7 +175,7 @@ struct AgentSession: Identifiable, Codable, Equatable, Sendable {
         )
     }
 
-    private static func estimateTokens(for text: String) -> Int {
+    static func estimateTokens(for text: String) -> Int {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return 0 }
         var weight = 0.0

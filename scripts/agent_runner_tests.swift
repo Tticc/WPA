@@ -113,6 +113,20 @@ struct AgentLLMClient {
     @MainActor func complete(messages: [AgentMessage], systemPrompt: String, config: AgentConfig,
         apiKey: String, toolsSnapshot: AgentToolRegistrySnapshot,
         onDelta: @MainActor @Sendable (Delta) -> Void) async throws -> Reply {
+        if systemPrompt.hasPrefix("仅总结历史") {
+            precondition(toolsSnapshot.isEmpty && messages.count == 1)
+            let history = messages[0].content
+            if history.contains("摘要失败") { throw URLError(.timedOut) }
+            if history.contains("暂停摘要") { try await Task.sleep(for: .seconds(10)) }
+            return Reply(content: "compact-result", toolCalls: [])
+        }
+        if messages.last?.content == "overflow" && !systemPrompt.contains("compact-result") {
+            throw NSError(domain: "test", code: 400, userInfo: [NSLocalizedDescriptionKey: "maximum context length"])
+        }
+        if messages.last?.content == "after-compact" {
+            precondition(systemPrompt.contains("compact-result"))
+            precondition(!messages.contains { $0.content.hasPrefix("old-") })
+        }
         if let last = messages.last, last.role == .tool, last.toolCallId == "books" {
             return Reply(content: last.content, toolCalls: [])
         }

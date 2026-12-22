@@ -1,89 +1,69 @@
 import Foundation
 
-struct AgentCompactionResult: Sendable {
-    let messagesForRequest: [AgentMessage]
-    let updatedSummary: String?
-    let didCompact: Bool
-}
-
-/// 参考 learn-agent Ch8：控制上下文窗口预算，确保 tool_calls 与 tool 结果配对不被拆散。
+/// 预算单位为 Token，界面与请求使用相同的消息范围、工具定义和推理回传规则。
 struct AgentContextCompactor: Sendable {
-    private static let maxSummaryChars = 2_000
+    static let limit = 128 * 1024
+    static let threshold = (limit * 8 + 9) / 10
+    static let maxSummaryChars = 2_000
 
-    func compactIfNeeded(
-        messages: [AgentMessage],
-        existingSummary: String?,
-        maxChars: Int
-    ) -> AgentCompactionResult {
-        let budget = max(4_000, maxChars)
-        let units = groupIntoAtomicUnits(messages)
-        guard !units.isEmpty else {
-            return AgentCompactionResult(messagesForRequest: [], updatedSummary: existingSummary, didCompact: false)
+    let replayReasoning: Bool
+    let overhead: Int
+    let adjustment: Int
+
+    init(config: AgentConfig, snapshot: AgentToolRegistrySnapshot, session: AgentSession) {
+        replayReasoning = !snapshot.isEmpty && config.requestOptions(for: config.trimmedModel).replayReasoning
+        adjustment = session.adjustmentModel == config.trimmedModel ? session.promptAdjustment ?? 0 : 0
+        if !snapshot.isEmpty, let data = try? JSONSerialization.data(withJSONObject: snapshot.openAIToolsPayload()) {
+            overhead = AgentSession.estimateTokens(for: String(decoding: data, as: UTF8.self))
+        } else {
+            overhead = 0
         }
+    }
 
-        var keptUnits: [[AgentMessage]] = []
-        var usedChars = 0
+    func cost(_ message: AgentMessage) -> Int {
+        var tokens = 5 + AgentSession.estimateTokens(for: message.content)
+        if replayReasoning && message.role == .assistant {
+            tokens += AgentSession.estimateTokens(for: message.reasoning)
+        }
+        for call in message.toolCalls {
+            tokens += 12 + AgentSession.estimateTokens(for: call.name + call.arguments + call.id)
+        }
+        if let id = message.toolCallId { tokens += AgentSession.estimateTokens(for: id) }
+        return tokens
+    }
 
-        for unit in units.reversed() {
-            let cost = unitCharCount(unit)
-            if !keptUnits.isEmpty && usedChars + cost > budget {
-                break
+    func estimate(_ messages: [AgentMessage], prompt: String) -> Int {
+        messages.reduce(overhead + 5 + AgentSession.estimateTokens(for: prompt)) { $0 + cost($1) }
+    }
+
+    func used(_ estimate: Int) -> Int { max(0, estimate + adjustment) }
+
+    // 只在用户提问前切分。最近一轮即使超出目标，也不拆散提问、工具调用及结果。
+    func split(_ messages: [AgentMessage], total: Int, manual: Bool) -> Int? {
+        guard manual || total >= Self.threshold else { return nil }
+        let target = manual ? total * 3 / 10 : Self.limit / 2
+        var remaining = total
+        var cut: Int?
+        for (i, message) in messages.enumerated() {
+            if i > 0 && message.role == .user {
+                cut = i
+                if remaining + Self.maxSummaryChars <= target { break }
             }
-            keptUnits.append(unit)
-            usedChars += cost
+            remaining -= cost(message)
         }
-
-        keptUnits.reverse()
-        let keptFlat = keptUnits.flatMap { $0 }
-        let droppedCount = messages.count - keptFlat.count
-
-        guard droppedCount > 0 else {
-            return AgentCompactionResult(
-                messagesForRequest: keptFlat,
-                updatedSummary: existingSummary,
-                didCompact: false
-            )
-        }
-
-        let droppedMessages = Array(messages.prefix(droppedCount))
-        let digest = buildDigest(existingSummary: existingSummary, droppedMessages: droppedMessages)
-        return AgentCompactionResult(
-            messagesForRequest: keptFlat,
-            updatedSummary: digest,
-            didCompact: true
-        )
+        return cut
     }
 
-    private func groupIntoAtomicUnits(_ messages: [AgentMessage]) -> [[AgentMessage]] {
-        var units: [[AgentMessage]] = []
-        var idx = 0
-        while idx < messages.count {
-            let msg = messages[idx]
-            if msg.role == .assistant && !msg.toolCalls.isEmpty {
-                var group = [msg]
-                var next = idx + 1
-                while next < messages.count && messages[next].role == .tool {
-                    group.append(messages[next])
-                    next += 1
-                }
-                units.append(group)
-                idx = next
-            } else {
-                units.append([msg])
-                idx += 1
-            }
-        }
-        return units
+    static func isOverflow(_ error: Error) -> Bool {
+        let failure = error as? AgentLLMHTTPFailure
+        let text = [failure?.errorCode, failure?.rawMessage, error.localizedDescription]
+            .compactMap { $0 }.joined(separator: " ").lowercased()
+        return ["context_length_exceeded", "maximum context length", "context window exceeded",
+                "context length exceeded", "prompt is too long", "input is too long",
+                "上下文超限", "上下文长度超过", "超过最大上下文"].contains { text.contains($0) }
     }
 
-    private func unitCharCount(_ unit: [AgentMessage]) -> Int {
-        unit.reduce(0) { sum, msg in
-            let toolArgsChars = msg.toolCalls.reduce(0) { $0 + $1.name.count + $1.arguments.count }
-            return sum + msg.content.count + toolArgsChars + 24
-        }
-    }
-
-    private func buildDigest(existingSummary: String?, droppedMessages: [AgentMessage]) -> String {
+    func buildDigest(existingSummary: String?, droppedMessages: [AgentMessage]) -> String {
         var lines: [String] = []
         if let existing = existingSummary?.trimmingCharacters(in: .whitespacesAndNewlines),
            !existing.isEmpty {

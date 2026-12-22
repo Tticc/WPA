@@ -144,7 +144,6 @@ struct AgentConfig: Codable, Equatable, Sendable {
     var temperature: Double = 0.7
     var streamEnabled: Bool = true
     var maxLoopTurns: Int = 8
-    var maxContextChars: Int = 48_000
     var defaultPromptTemplateId: String = AgentSystemPromptTemplate.generalId
     var systemPrompt: String = AgentConfig.defaultSystemPrompt
     var includeRuntimeDateContext: Bool = true
@@ -193,7 +192,6 @@ struct AgentConfig: Codable, Equatable, Sendable {
         self.temperature = try c.decodeIfPresent(Double.self, forKey: .temperature) ?? 0.7
         self.streamEnabled = try c.decodeIfPresent(Bool.self, forKey: .streamEnabled) ?? true
         self.maxLoopTurns = try c.decodeIfPresent(Int.self, forKey: .maxLoopTurns) ?? 8
-        self.maxContextChars = try c.decodeIfPresent(Int.self, forKey: .maxContextChars) ?? 48_000
         self.defaultPromptTemplateId = try c.decodeIfPresent(String.self, forKey: .defaultPromptTemplateId)
             ?? AgentSystemPromptTemplate.generalId
         self.systemPrompt = try c.decodeIfPresent(String.self, forKey: .systemPrompt) ?? AgentConfig.defaultSystemPrompt

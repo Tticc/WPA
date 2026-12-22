@@ -174,11 +174,8 @@ struct AgentComposerBar: View {
                         .stroke(voiceInput.isActive ? AppTheme.toggleTint.opacity(0.75) : AppTheme.cardBorder, lineWidth: voiceInput.isActive ? 1.3 : 1)
                 )
 
-                Text(sessionStore.currentSession.tokenStats.formattedSummary)
-                    .font(.system(size: 10.5, weight: .regular, design: .monospaced))
-                    .foregroundStyle(AppTheme.secondaryText.opacity(0.85))
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .center)
+                AgentContextMeter(runner: runner, sessionStore: sessionStore, configStore: configStore,
+                                  draft: text.wrappedValue, editing: isEditing || voiceInput.isActive)
             }
             .padding(.horizontal, 12)
             .padding(.top, 8)

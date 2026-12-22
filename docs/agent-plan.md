@@ -28,7 +28,7 @@
 | Ch 3 | 四态权限策略 | `AgentPermissionPolicy`：`allow` / `ask` / `deny` / `sessionAllow`，搜索自动放行，网页读取逐次审批，写操作支持会话授权 | 已实现策略与 UI 审批卡 |
 | Ch 4 | Hook 生命周期解耦 | `AgentHookPipeline`：`beforeUserPrompt` / `beforeToolUse` / `afterToolUse` / `onRunStop` | 已实现管道与超长输出截断 Hook |
 | Ch 7 / 9 | Skill 与跨会话记忆 | `AgentPromptSectionProvider` 扩展槽位 | 预留 Provider 注册接口（Phase 2 接入） |
-| Ch 8 | 上下文压缩与预算控制 | `AgentContextCompactor`：按字符预算滑动保留近期完整回合（不拆散 tool_calls 配对），超限摘要归档 | 已实现基础预算裁剪与摘要 |
+| Ch 8 | 上下文压缩与预算控制 | `AgentContextCompactor` 按 128K tokens 预算保留最近完整回合，支持自动、手动压缩及超限后压缩重试 | 已实现 |
 | Ch 10 | 动态系统提示词 | `AgentPromptBuilder`：按优先级有序拼装各层提示词，空层自动跳过 | 已实现 4 层组装与实时预览 |
 | Ch 11 | API 韧性 | `AgentLLMClient`：SSE 流式解析、`reasoning_content` 提取、超时重置、429/5xx 退避重试、`Retry-After`、Fallback 模型、任务取消 | 已实现 |
 
@@ -43,6 +43,10 @@
 3. **工具使用与权限约束（Order 300 · 仅当注册表非空时注入）**：提示模型优先使用只读工具、尊重审批拒绝结果、不编造未执行的结果。
 4. **历史压缩摘要（Order 400 · 仅当发生上下文裁剪时注入）**：衔接早期对话上下文。
 5. **未来扩展槽位（Order 500+）**：预留给独立记忆（Memory）与按需技能索引（Skills）。
+
+输入栏圆环显示估算值，含系统提示、工具定义、有效历史和草稿，普通请求返回的输入用量用于校准。128K 为 WPA 预算（131,072 tokens），不代表服务商实际限制。发送时达到 80% 尝试压至预算的 50%，手动压缩目标为当前用量的 30%。始终保留最近一轮及工具调用与结果，目标允许超出。
+
+摘要请求不开放工具，合并已有摘要与新归档的对话，失败时回退本地摘录。只有占用下降才保存摘要、覆盖边界与次数，后续只发边界之后的原文。旧版无边界的会话从完整记录重算。编辑历史会重置摘要。超限后「压缩并重试」沿用已有工具结果，不删除本轮记录。
 
 ### 默认基础系统提示词
 
