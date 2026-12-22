@@ -51,6 +51,6 @@ wsl -d Ubuntu-24.04 -- bash -lc ". /home/user/.local/share/swiftly/env.sh && CPA
 ```
 
 ### 云端编译与 SideStore 安装
-1. 推送 `ios/**` 或 `scripts/**` 到 `main` 后，[ios-build.yml](.github/workflows/ios-build.yml) 自动在 `macos-latest` 生成未签名 `WPA.ipa` 并发布到 **Releases → `latest`**。
+1. 推送 `ios/**`、`scripts/**` 或 [ios-build.yml](.github/workflows/ios-build.yml) 的改动到 `main` 后，GitHub Actions 自动在 `xcode-27` 上生成未签名 `WPA.ipa` 并发布到 **Releases → `latest`**。
 2. 首次安装从 GitHub Releases 下载 `WPA.ipa` 到「文件」App，通过 **SideStore → `My Apps` → `+`** 完成签名安装。
 3. 后续更新可直接在 App **「设置 → 应用更新」** 内一键检查、覆盖下载并通过 SideStore 原地覆盖安装。

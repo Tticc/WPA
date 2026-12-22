@@ -7,7 +7,7 @@
 - **本地环境**：Windows 11（无 `xcodebuild` / iOS SDK，不能编译 iOS App）；WSL `Ubuntu-24.04` 已通过 `swiftly` 安装 Swift 6.4.4 与 `libxml2-dev`，可本地运行 `scripts` 中的 Swift 解释器单测。
 - **目标真机**：用户真机系统为 **iOS 27.3**（涉及 iOS 版本特性、API 可用性或兼容适配时以此为参考基准）。
 - **CI/CD**：
-  - 改动 `ios/**` 或 `scripts/**` 推 `main` 触发 [ios-build.yml](.github/workflows/ios-build.yml) —— 先在 `ubuntu-latest` 跑静态守卫，再在 `macos-latest` 编译未签名 `WPA.ipa` 并覆盖更新 GitHub Release `latest`。
+  - 改动 `ios/**`、`scripts/**` 或 [ios-build.yml](.github/workflows/ios-build.yml) 推 `main` 触发构建，先在 `ubuntu-latest` 跑静态守卫，再在 `xcode-27` 编译未签名 `WPA.ipa` 并覆盖更新 GitHub Release `latest`。
   - 改动 `server/**` 或 `userscript/**` 推 `main` 触发 [server-ci.yml](.github/workflows/server-ci.yml) —— 运行 Python 服务端单测与 Node.js 脚本解析单测。
 
 ## 2. 架构与兼容性红线
