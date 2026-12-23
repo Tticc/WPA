@@ -25,7 +25,7 @@ class AgentRunnerTests(unittest.TestCase):
         ]
         sources += [AGENT / "Runtime" / f"Agent{name}.swift" for name in (
             "Tool", "PermissionPolicy", "PromptBuilder", "HookPipeline", "LLMErrorParser",
-            "ContextCompactor", "Runner", "Runner+Context"
+            "ContextCompactor", "HistorySummary", "Runner", "Runner+Context"
         )]
         sources.extend([HERE / "agent_runner_tests.swift", HERE / "agent_book_tests.swift",
                         HERE / "agent_context_tests.swift"])

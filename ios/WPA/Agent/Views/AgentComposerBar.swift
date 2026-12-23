@@ -174,6 +174,11 @@ struct AgentComposerBar: View {
                         .stroke(voiceInput.isActive ? AppTheme.toggleTint.opacity(0.75) : AppTheme.cardBorder, lineWidth: voiceInput.isActive ? 1.3 : 1)
                 )
 
+                if runner.compressionFailed && runner.bannerError.isEmpty {
+                    Text(runner.compressionNotice)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
                 AgentContextMeter(runner: runner, sessionStore: sessionStore, configStore: configStore,
                                   draft: text.wrappedValue, editing: isEditing || voiceInput.isActive)
             }

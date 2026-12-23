@@ -1,23 +1,52 @@
 import Foundation
 
+/// 只缓存本次运行中可核对的请求。重启后不复用旧版会话持久化的固定差值。
+struct AgentPromptBaseline: Sendable {
+    let model: String
+    let config: AgentConfig
+    let boundary: String?
+    let prefix: [AgentMessage]
+    let estimated: Int
+    let measured: Int
+    let tools: Data?
+    let system: String
+
+    func used(_ local: Int, messages: [AgentMessage], prompt: String, config: AgentConfig,
+              boundary: String?, tools: Data?) -> Int {
+        guard model == config.trimmedModel, self.config == config, self.boundary == boundary,
+              self.tools == tools, self.system == prompt, messages.starts(with: prefix) else { return local }
+        return max(0, measured + (local - estimated))
+    }
+}
+
 /// 预算单位为 Token，界面与请求使用相同的消息范围、工具定义和推理回传规则。
 struct AgentContextCompactor: Sendable {
     static let limit = 128 * 1024
     static let threshold = (limit * 8 + 9) / 10
-    static let maxSummaryChars = 2_000
+    static let outputReserve = 8 * 1024
+    static let inputLimit = limit - outputReserve
+    static let automaticTarget = limit / 4
 
-    let replayReasoning: Bool
-    let overhead: Int
-    let adjustment: Int
-
-    init(config: AgentConfig, snapshot: AgentToolRegistrySnapshot, session: AgentSession) {
-        replayReasoning = !snapshot.isEmpty && config.requestOptions(for: config.trimmedModel).replayReasoning
-        adjustment = session.adjustmentModel == config.trimmedModel ? session.promptAdjustment ?? 0 : 0
-        if !snapshot.isEmpty, let data = try? JSONSerialization.data(withJSONObject: snapshot.openAIToolsPayload()) {
-            overhead = AgentSession.estimateTokens(for: String(decoding: data, as: UTF8.self))
-        } else {
-            overhead = 0
+    static func summaryLimit(_ size: Int) -> Int {
+        switch size {
+        case ..<(10 * 1024): return 1024
+        case ..<(30 * 1024): return 2048
+        case ..<(60 * 1024): return 4096
+        default: return 8192
         }
+    }
+
+    let config: AgentConfig
+    let tools: Data?
+    let overhead: Int
+    let replayReasoning: Bool
+
+    init(config: AgentConfig, snapshot: AgentToolRegistrySnapshot) {
+        self.config = config
+        replayReasoning = !snapshot.isEmpty && config.requestOptions(for: config.trimmedModel).replayReasoning
+        tools = snapshot.isEmpty ? nil : try? JSONSerialization.data(withJSONObject: snapshot.openAIToolsPayload(),
+                                                                    options: [.sortedKeys])
+        overhead = tools.map { AgentSession.estimateTokens(for: String(decoding: $0, as: UTF8.self)) } ?? 0
     }
 
     func cost(_ message: AgentMessage) -> Int {
@@ -36,72 +65,43 @@ struct AgentContextCompactor: Sendable {
         messages.reduce(overhead + 5 + AgentSession.estimateTokens(for: prompt)) { $0 + cost($1) }
     }
 
-    func used(_ estimate: Int) -> Int { max(0, estimate + adjustment) }
+    struct Plan {
+        let cut: Int
+        let summaryTokens: Int
+        let target: Int
+    }
 
     // 只在用户提问前切分。最近一轮即使超出目标，也不拆散提问、工具调用及结果。
-    func split(_ messages: [AgentMessage], total: Int, manual: Bool) -> Int? {
+    func plan(_ messages: [AgentMessage], total: Int, withoutSummary: Int, prior: String?,
+              manual: Bool) throws -> Plan? {
         guard manual || total >= Self.threshold else { return nil }
-        let target = manual ? total * 3 / 10 : Self.limit / 2
-        var remaining = total
-        var cut: Int?
+        let target = manual ? total / 5 : Self.automaticTarget
+        var remaining = withoutSummary
+        var fixed = withoutSummary
+        var source = AgentSession.estimateTokens(for: prior ?? "")
+        var best: Plan?
         for (i, message) in messages.enumerated() {
             if i > 0 && message.role == .user {
-                cut = i
-                if remaining + Self.maxSummaryChars <= target { break }
+                fixed = remaining
+                let allowance = Self.summaryLimit(source)
+                best = Plan(cut: i, summaryTokens: allowance, target: target)
+                if remaining + allowance <= target { return best }
             }
-            remaining -= cost(message)
+            let size = cost(message)
+            remaining -= size
+            source += size
         }
-        return cut
+        guard fixed <= Self.inputLimit else { throw AgentSummaryError.tooLarge }
+        return best
     }
 
     static func isOverflow(_ error: Error) -> Bool {
         let failure = error as? AgentLLMHTTPFailure
+        if let failure, failure.isQuotaExhausted || [401, 403, 429].contains(failure.statusCode) { return false }
         let text = [failure?.errorCode, failure?.rawMessage, error.localizedDescription]
             .compactMap { $0 }.joined(separator: " ").lowercased()
         return ["context_length_exceeded", "maximum context length", "context window exceeded",
                 "context length exceeded", "prompt is too long", "input is too long",
                 "上下文超限", "上下文长度超过", "超过最大上下文"].contains { text.contains($0) }
-    }
-
-    func buildDigest(existingSummary: String?, droppedMessages: [AgentMessage]) -> String {
-        var lines: [String] = []
-        if let existing = existingSummary?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !existing.isEmpty {
-            lines.append(existing)
-        }
-
-        for msg in droppedMessages {
-            switch msg.role {
-            case .user:
-                let snippet = singleLineSnippet(msg.content, limit: 120)
-                if !snippet.isEmpty {
-                    lines.append("- 用户：\(snippet)")
-                }
-            case .assistant:
-                let snippet = singleLineSnippet(msg.content, limit: 140)
-                if !snippet.isEmpty {
-                    lines.append("- 助手：\(snippet)")
-                } else if !msg.toolCalls.isEmpty {
-                    let names = msg.toolCalls.map(\.name).joined(separator: ", ")
-                    lines.append("- 助手调用工具：\(names)")
-                }
-            case .tool, .system:
-                break
-            }
-        }
-
-        let combined = lines.joined(separator: "\n")
-        if combined.count <= Self.maxSummaryChars {
-            return combined
-        }
-        return "…" + String(combined.suffix(Self.maxSummaryChars))
-    }
-
-    private func singleLineSnippet(_ text: String, limit: Int) -> String {
-        let cleaned = text
-            .replacingOccurrences(of: "\n", with: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard cleaned.count > limit else { return cleaned }
-        return String(cleaned.prefix(limit)) + "…"
     }
 }

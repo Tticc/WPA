@@ -46,6 +46,9 @@ struct AgentContextMeter: View {
             } label: {
                 HStack(spacing: 6) {
                     ring(15)
+                    if runner.compressionFailed {
+                        Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+                    }
                     Text("≈\(percentage)").font(.caption2.monospacedDigit())
                 }
                 .frame(minWidth: 64, minHeight: 30)
@@ -58,6 +61,7 @@ struct AgentContextMeter: View {
         .foregroundStyle(AppTheme.secondaryText)
         // 仅在历史或配置改变时重新统计长会话，不在每个流式片段到达时重算。
         .onChange(of: sessionStore.currentSession.updatedAt, initial: true) { _, _ in refresh() }
+        .onChange(of: sessionStore.currentSession.compactedThroughID) { _, _ in refresh() }
         .onChange(of: sessionStore.currentSession.id) { _, _ in
             showingDetails = false
             refresh()
@@ -81,21 +85,27 @@ struct AgentContextMeter: View {
                     Text("约 \(used.formatted()) / \(AgentContextCompactor.limit.formatted()) tokens")
                         .font(.subheadline.monospacedDigit())
                     Divider()
-                    LabeledContent("剩余预算", value: "约 \(max(0, AgentContextCompactor.limit - used).formatted()) tokens")
-                    LabeledContent("自动压缩", value: "发送时达到 80%")
+                    LabeledContent("总预算剩余", value: "约 \(max(0, AgentContextCompactor.limit - used).formatted()) tokens")
+                    LabeledContent("可追加输入", value: "约 \(max(0, AgentContextCompactor.inputLimit - used).formatted()) tokens")
+                    if !draft.isEmpty {
+                        LabeledContent("其中草稿", value: "约 \(AgentSession.estimateTokens(for: draft).formatted()) tokens")
+                    }
+                    LabeledContent("自动压缩", value: "达到 80% 时尝试降至 25%")
                     LabeledContent("已压缩次数", value: String(sessionStore.currentSession.compactionCount))
                     if !runner.compressionNotice.isEmpty {
-                        Text(runner.compressionNotice).foregroundStyle(AppTheme.positiveText)
+                        Text(runner.compressionNotice)
+                            .foregroundStyle(runner.compressionFailed ? Color.orange : AppTheme.primaryText)
                     }
                     Button {
                         runner.compress(sessionStore: sessionStore, configStore: configStore)
                     } label: {
-                        Label(runner.isCompacting ? "正在压缩…" : "立即压缩上下文", systemImage: "arrow.down.right.and.arrow.up.left")
+                        Label(runner.isCompacting ? "正在压缩…" : (runner.compressionFailed ? "重新压缩" : "立即压缩上下文"),
+                              systemImage: "arrow.down.right.and.arrow.up.left")
                             .frame(maxWidth: .infinity).padding(.vertical, 5)
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(runner.isRunning || editing || !runner.canCompact(sessionStore.currentSession) || !configStore.hasValidConfiguration)
-                    Text("128K 是 WPA 预算，估算包含草稿。压缩会调用模型总结早期对话，可能产生费用。失败时尝试本地摘要，保留最近一轮和全部原始记录。")
+                    Text("WPA 在 128K 中预留 8K 用于输出。手动压缩目标为当前用量的 20%，不含草稿。保留最近一轮和全部原始记录。摘要最多请求 \(AgentSummaryBudget.limit) 次，可能产生费用。失败时保留原上下文。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }

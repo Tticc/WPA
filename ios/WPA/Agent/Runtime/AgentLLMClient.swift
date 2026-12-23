@@ -137,11 +137,12 @@ final class AgentLLMClient: @unchecked Sendable {
         config: AgentConfig,
         apiKey: String,
         toolsSnapshot: AgentToolRegistrySnapshot,
+        summaryBudget: AgentSummaryBudget? = nil,
         onDelta: @MainActor @Sendable (AgentLLMStreamDelta) -> Void
     ) async throws -> AgentLLMCompletionResult {
         try await request(
             messages: messages, systemPrompt: systemPrompt, config: config, apiKey: apiKey,
-            toolsSnapshot: toolsSnapshot, timeout: 60, maxAttempts: 3, onDelta: onDelta
+            toolsSnapshot: toolsSnapshot, timeout: 60, maxAttempts: 3, summaryBudget: summaryBudget, onDelta: onDelta
         )
     }
 
@@ -153,6 +154,7 @@ final class AgentLLMClient: @unchecked Sendable {
         toolsSnapshot: AgentToolRegistrySnapshot,
         timeout: TimeInterval,
         maxAttempts: Int,
+        summaryBudget: AgentSummaryBudget? = nil,
         onDelta: @MainActor @Sendable (AgentLLMStreamDelta) -> Void
     ) async throws -> AgentLLMCompletionResult {
         let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -180,6 +182,7 @@ final class AgentLLMClient: @unchecked Sendable {
             var attempt = 1
             while true {
                 try Task.checkCancellation()
+                try await summaryBudget?.claim()
 
                 do {
                     let payload = buildChatPayload(
@@ -208,7 +211,8 @@ final class AgentLLMClient: @unchecked Sendable {
                         guard (200...299).contains(http.statusCode) else {
                             throw Self.httpError(http, data: data, requestedModel: modelName)
                         }
-                        let result = try parseNonStreamingResponse(data: data, requestedModel: modelName)
+                        let result = try parseNonStreamingResponse(data: data, requestedModel: modelName,
+                                                                   summary: summaryBudget != nil)
                         if !result.reasoning.isEmpty || !result.content.isEmpty {
                             await onDelta(AgentLLMStreamDelta(
                                 contentDelta: result.content,
@@ -229,6 +233,7 @@ final class AgentLLMClient: @unchecked Sendable {
                         throw CancellationError()
                     }
                     try Task.checkCancellation()
+                    if summaryBudget != nil, error is AgentSummaryError { throw error }
                     // 只对确实移除了新字段的请求重试，不消耗网络重试次数；流中途失败不会进入此分支。
                     if let failure = error as? AgentLLMHTTPFailure, !failure.isQuotaExhausted {
                         let previous = options.disabled
@@ -492,7 +497,7 @@ final class AgentLLMClient: @unchecked Sendable {
         )
     }
 
-    private func parseNonStreamingResponse(data: Data, requestedModel: String) throws -> AgentLLMCompletionResult {
+    private func parseNonStreamingResponse(data: Data, requestedModel: String, summary: Bool) throws -> AgentLLMCompletionResult {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw AgentLLMError.malformedResponse("响应不是有效 JSON")
         }
@@ -507,6 +512,13 @@ final class AgentLLMClient: @unchecked Sendable {
               let first = choices.first,
               let message = first["message"] as? [String: Any] else {
             throw AgentLLMError.malformedResponse("缺少 choices[0].message 字段")
+        }
+        if summary {
+            let reason = first["finish_reason"] as? String
+            if (reason != nil && reason != "stop") || message["refusal"] is String ||
+                (message["tool_calls"] as? [Any])?.isEmpty == false || message["function_call"] is [String: Any] {
+                throw AgentSummaryError.invalid
+            }
         }
 
         let modelUsed = (root["model"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? requestedModel

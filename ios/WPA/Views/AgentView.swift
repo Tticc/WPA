@@ -372,7 +372,7 @@ struct AgentView: View {
 
                     ForEach(Array(messages.enumerated()), id: \.element.id) { index, msg in
                         let isContinuingThis = runner.isRunning && runner.continuingMessageId == msg.id
-                        let isLastAssistant = !runner.isRunning
+                        let isLastAssistant = !runner.isRunning && !runner.pageExpired
                             && msg.role == .assistant
                             && index == messages.count - 1
                         let renderedMsg: AgentMessage = {
@@ -407,7 +407,7 @@ struct AgentView: View {
                     }
 
                     if runner.isCompacting {
-                        ProgressView("正在压缩上下文…").font(.caption)
+                        ProgressView(runner.compressionNotice.isEmpty ? "正在压缩上下文…" : runner.compressionNotice).font(.caption)
                     } else if runner.isRunning && runner.continuingMessageId == nil {
                         let liveMsg = AgentMessage(
                             id: "__streaming__",
@@ -602,7 +602,7 @@ struct AgentView: View {
                 .buttonStyle(.plain)
             }
 
-            if !runner.isRunning && !isEditing && sessionStore.currentSession.messages.contains(where: { $0.role == .user }) {
+            if !runner.isRunning && !runner.pageExpired && !isEditing && sessionStore.currentSession.messages.contains(where: { $0.role == .user }) {
                 if runner.contextOverflow && runner.canCompact(sessionStore.currentSession) {
                     Button("压缩并重试") {
                         runner.compress(sessionStore: sessionStore, configStore: configStore, retry: true)

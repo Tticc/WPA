@@ -80,6 +80,27 @@ func checkNetwork() async throws {
                                            toolsSnapshot: AgentToolRegistrySnapshot(definitions: [tool], toolsByName: [:]),
                                            onDelta: { _ in })
     precondition(result.modelUsed == "deepseek-flash")
+    let budget = AgentSummaryBudget()
+    config.model = "summary-cut"
+    config.fallbackModel = ""
+    let empty = AgentToolRegistrySnapshot(definitions: [], toolsByName: [:])
+    do {
+        _ = try await client.complete(messages: messages, systemPrompt: "", config: config, apiKey: "",
+                                      toolsSnapshot: empty, summaryBudget: budget, onDelta: { _ in })
+        fatalError("accepted length-truncated summary")
+    } catch AgentSummaryError.invalid {}
+    config.model = "summary-retry"
+    config.fallbackModel = "missing"
+    for _ in 0..<6 {
+        do {
+            _ = try await client.complete(messages: messages, systemPrompt: "", config: config, apiKey: "",
+                                          toolsSnapshot: empty, summaryBudget: budget, onDelta: { _ in })
+            fatalError("unexpected summary success")
+        } catch AgentSummaryError.exhausted { break }
+        catch is AgentLLMHTTPFailure { continue }
+    }
+    let count = await budget.count
+    precondition(count == 12)
 }
 try await checkProfiles()
 try await checkNetwork()

@@ -135,6 +135,12 @@ final class AgentSessionStore: ObservableObject {
         persistIndex()
     }
 
+    /// 摘要不改变列表预览与排序。原子写入成功后再发布，失败时内存与磁盘仍使用旧边界。
+    func commitCompression(_ candidate: AgentSession) throws {
+        try encoder.encode(candidate).write(to: sessionFileURL(id: candidate.id), options: .atomic)
+        currentSession = candidate
+    }
+
     func deriveTitleIfNeeded(from userText: String) {
         guard currentSession.title == "新对话" else { return }
         let singleLine = userText

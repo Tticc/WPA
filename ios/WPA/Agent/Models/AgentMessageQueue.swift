@@ -40,8 +40,6 @@ extension AgentSession {
             compactedSummary = nil
             compactedThroughID = nil
             compactionCount = 0
-            promptAdjustment = nil
-            adjustmentModel = nil
         }
         queuedMessages.removeAll { ids.contains($0.id) }
         messages.append(AgentMessage(role: .user, content: text))

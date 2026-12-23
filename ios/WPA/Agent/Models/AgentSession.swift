@@ -55,8 +55,6 @@ struct AgentSession: Identifiable, Codable, Equatable, Sendable {
     var compactedSummary: String?
     var compactedThroughID: String?
     var compactionCount = 0
-    var promptAdjustment: Int?
-    var adjustmentModel: String?
 
     // 旧版摘要没有边界，下一次请求从完整本地记录重新计算。
     var contextStart: Int {
@@ -106,8 +104,6 @@ struct AgentSession: Identifiable, Codable, Equatable, Sendable {
         compactedSummary = try c.decodeIfPresent(String.self, forKey: .compactedSummary)
         compactedThroughID = try c.decodeIfPresent(String.self, forKey: .compactedThroughID)
         compactionCount = try c.decodeIfPresent(Int.self, forKey: .compactionCount) ?? 0
-        promptAdjustment = try c.decodeIfPresent(Int.self, forKey: .promptAdjustment)
-        adjustmentModel = try c.decodeIfPresent(String.self, forKey: .adjustmentModel)
         systemPromptId = try c.decodeIfPresent(String.self, forKey: .systemPromptId) ?? AgentSystemPromptTemplate.generalId
         systemPromptName = try c.decodeIfPresent(String.self, forKey: .systemPromptName) ?? "通用助手"
         systemPromptText = try c.decodeIfPresent(String.self, forKey: .systemPromptText) ?? AgentConfig.defaultSystemPrompt

@@ -10,6 +10,11 @@ struct UIApplication {
 
 @MainActor final class AgentSessionStore {
     var currentSession = AgentSession()
+    var saveFails = false
+    func commitCompression(_ candidate: AgentSession) throws {
+        if saveFails { throw URLError(.cannotWriteToFile) }
+        currentSession = candidate
+    }
     func deriveTitleIfNeeded(from text: String) {}
     func saveCurrentSession() {}
 }
@@ -109,16 +114,28 @@ struct Reply {
 
 struct AgentLLMClient {
     @MainActor static var suspended: CheckedContinuation<Void, Never>?
+    @MainActor static var summaryInputs: [String] = []
+    @MainActor static var window = Int.max
+    @MainActor static var failAt: Int?
+    static let digest = #"{"goal":["compact-result"],"constraints":[],"facts":["iOS 17.0"],"decisions":[],"completed":[],"pending":[]}"#
 
     @MainActor func complete(messages: [AgentMessage], systemPrompt: String, config: AgentConfig,
         apiKey: String, toolsSnapshot: AgentToolRegistrySnapshot,
+        summaryBudget: AgentSummaryBudget? = nil,
         onDelta: @MainActor @Sendable (Delta) -> Void) async throws -> Reply {
         if systemPrompt.hasPrefix("仅总结历史") {
-            precondition(toolsSnapshot.isEmpty && messages.count == 1)
+            guard let summaryBudget else { fatalError("missing summary budget") }
+            try await summaryBudget.claim()
+            precondition(!config.streamEnabled && toolsSnapshot.isEmpty && messages.count == 1)
             let history = messages[0].content
-            if history.contains("摘要失败") { throw URLError(.timedOut) }
+            Self.summaryInputs.append(history)
+            if history.contains("摘要失败") || Self.summaryInputs.count == Self.failAt { throw URLError(.timedOut) }
+            if AgentSession.estimateTokens(for: history) > Self.window {
+                throw NSError(domain: "test", code: 400, userInfo: [NSLocalizedDescriptionKey: "maximum context length"])
+            }
+            if history.contains("拒答测试") { return Reply(content: "抱歉，我无法处理", toolCalls: []) }
             if history.contains("暂停摘要") { try await Task.sleep(for: .seconds(10)) }
-            return Reply(content: "compact-result", toolCalls: [])
+            return Reply(content: Self.digest, toolCalls: [])
         }
         if messages.last?.content == "overflow" && !systemPrompt.contains("compact-result") {
             throw NSError(domain: "test", code: 400, userInfo: [NSLocalizedDescriptionKey: "maximum context length"])
@@ -275,6 +292,7 @@ try checkBookConfig()
     config.isTavilyReady = true
     try await fetch(.allowOnce, prompt: "block")
     precondition(runner.bannerError.contains("已阻止") && AgentFetchHTTP.requests == 2)
+    precondition(runner.pageExpired && runner.bannerError.contains("再次审批"))
     config.config.webFetchEnabled = false
     runner.syncTools(with: config)
     precondition(runner.toolRegistry.allDefinitions.map(\.name) == ["test"])

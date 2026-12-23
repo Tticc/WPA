@@ -45,7 +45,11 @@ class AgentModelTests(unittest.TestCase):
                 requests.append((self.path, self.headers.get('Authorization'), body))
                 if body['model'] == 'local' and 'reasoning_effort' in body:
                     self.reply(400, {'error': {'code': 'unsupported_parameter', 'param': 'reasoning_effort'}})
-                elif body['model'] == 'missing':
+                elif body['model'] == 'summary-cut':
+                    self.reply(200, {'choices': [{'finish_reason': 'length', 'message': {'content': 'partial'}}]})
+                elif body['model'] == 'summary-retry' and 'reasoning_effort' in body:
+                    self.reply(400, {'error': {'message': 'unsupported reasoning_effort'}})
+                elif body['model'] in ('missing', 'summary-retry'):
                     self.reply(404, {'error': {'message': 'Model not found'}})
                 else:
                     self.reply(200, {'choices': [{'message': {'content': 'ok'}}]})
@@ -59,6 +63,10 @@ class AgentModelTests(unittest.TestCase):
             finally:
                 server.shutdown()
                 thread.join()
+        summaries = requests[6:]
+        self.assertEqual(len(summaries), 12)
+        self.assertEqual([r[2]['model'] for r in summaries[:4]], ['summary-cut', 'summary-retry', 'summary-retry', 'missing'])
+        requests = requests[:6]
         self.assertEqual([r[0] for r in requests], ['/v1/models'] + ['/v1/chat/completions'] * 5)
         self.assertEqual([r[1] for r in requests], [None] * 4 + ['Bearer test'] * 2)
         _, first, retry, cached, primary, fallback = [r[2] for r in requests]
