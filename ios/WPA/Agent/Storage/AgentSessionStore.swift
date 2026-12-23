@@ -1,5 +1,12 @@
 import Foundation
 
+private extension AgentSession {
+    var isEmptyPlaceholder: Bool {
+        title == "新对话" && messages.isEmpty && queuedMessages.isEmpty &&
+            compactedSummary?.isEmpty != false && compactedThroughID == nil && compactionCount == 0
+    }
+}
+
 @MainActor
 final class AgentSessionStore: ObservableObject {
     @Published private(set) var summaries: [AgentSessionSummary] = []
@@ -11,8 +18,13 @@ final class AgentSessionStore: ObservableObject {
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
 
-    init() {
-        let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+    var listedSessions: [AgentSessionSummary] {
+        currentSession.isEmptyPlaceholder ? [currentSession.makeSummary()] + summaries : summaries
+    }
+
+    var isTemporary: Bool { currentSession.isEmptyPlaceholder }
+
+    init(appSupport: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!) {
         self.agentRootDir = appSupport
             .appendingPathComponent("WPA", isDirectory: true)
             .appendingPathComponent("agent", isDirectory: true)
@@ -22,17 +34,23 @@ final class AgentSessionStore: ObservableObject {
 
         let loadedSummaries = Self.loadIndex(from: sessionsDir.appendingPathComponent("index.json"), decoder: decoder)
             .sorted { $0.updatedAt > $1.updatedAt }
-        self.summaries = loadedSummaries
-
-        if let first = loadedSummaries.first,
-           let loadedSession = Self.loadSession(id: first.id, from: sessionsDir, decoder: decoder) {
-            self.currentSession = loadedSession
-        } else {
-            let initial = AgentSession()
-            self.currentSession = initial
-            self.summaries = [initial.makeSummary()]
-            persistIndex()
-            persistSession(initial)
+        self.currentSession = AgentSession()
+        // 旧索引只统计可见消息，必须读原文件确认没有待发或隐藏消息。
+        var obsolete = Set<String>()
+        for item in loadedSummaries where item.messageCount == 0 && item.title == "新对话" {
+            if UUID(uuidString: item.id) != nil,
+               let session = Self.loadSession(id: item.id, from: sessionsDir, decoder: decoder),
+               session.id == item.id, session.isEmptyPlaceholder {
+                obsolete.insert(item.id)
+            }
+        }
+        summaries = loadedSummaries.filter { !obsolete.contains($0.id) }
+        if !obsolete.isEmpty && persistIndex() {
+            for id in obsolete { try? fm.removeItem(at: sessionFileURL(id: id)) }
+        }
+        if let first = summaries.first,
+           let loaded = Self.loadSession(id: first.id, from: sessionsDir, decoder: decoder) {
+            currentSession = loaded
         }
     }
 
@@ -45,23 +63,12 @@ final class AgentSessionStore: ObservableObject {
     }
 
     func createNewSession(using template: AgentSystemPromptTemplate? = nil) {
-        if currentSession.messages.isEmpty && currentSession.queuedMessages.isEmpty {
-            currentSession.title = "新对话"
-            if let template {
-                currentSession.applyPromptTemplate(template)
-            }
-            currentSession.updatedAt = Date().timeIntervalSince1970
-            saveCurrentSession()
-            return
-        }
+        guard !isTemporary else { return }
         var fresh = AgentSession()
         if let template {
             fresh.applyPromptTemplate(template)
         }
         currentSession = fresh
-        upsertSummary(for: fresh)
-        persistSession(fresh)
-        persistIndex()
     }
 
     func applyPromptTemplateToCurrentEmptySession(_ template: AgentSystemPromptTemplate) {
@@ -106,10 +113,7 @@ final class AgentSessionStore: ObservableObject {
                let loaded = Self.loadSession(id: next.id, from: sessionsDir, decoder: decoder) {
                 currentSession = loaded
             } else {
-                let fresh = AgentSession()
-                currentSession = fresh
-                summaries = [fresh.makeSummary()]
-                persistSession(fresh)
+                currentSession = AgentSession()
             }
         }
         persistIndex()
@@ -123,12 +127,19 @@ final class AgentSessionStore: ObservableObject {
             fresh.applyPromptTemplate(template)
         }
         currentSession = fresh
-        summaries = [fresh.makeSummary()]
-        persistSession(fresh)
-        persistIndex()
+        summaries = []
     }
 
     func saveCurrentSession() {
+        if isTemporary {
+            // 最后一条待发消息被撤回时，同一会话重新变为临时状态。
+            let id = currentSession.id
+            if summaries.contains(where: { $0.id == id }) {
+                summaries.removeAll { $0.id == id }
+                if persistIndex() { try? fm.removeItem(at: sessionFileURL(id: id)) }
+            }
+            return
+        }
         currentSession.updatedAt = Date().timeIntervalSince1970
         persistSession(currentSession)
         upsertSummary(for: currentSession)
@@ -182,9 +193,14 @@ final class AgentSessionStore: ObservableObject {
         try? data.write(to: sessionFileURL(id: session.id), options: .atomic)
     }
 
-    private func persistIndex() {
-        guard let data = try? encoder.encode(summaries) else { return }
-        try? data.write(to: indexURL, options: .atomic)
+    @discardableResult
+    private func persistIndex() -> Bool {
+        do {
+            try encoder.encode(summaries).write(to: indexURL, options: .atomic)
+            return true
+        } catch {
+            return false
+        }
     }
 
     private static func loadIndex(from url: URL, decoder: JSONDecoder) -> [AgentSessionSummary] {

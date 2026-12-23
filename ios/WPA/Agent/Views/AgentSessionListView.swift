@@ -13,8 +13,9 @@ struct AgentSessionListView: View {
     var body: some View {
         NavigationStack {
             List {
-                ForEach(sessionStore.summaries) { item in
+                ForEach(sessionStore.listedSessions) { item in
                     let isCurrent = item.id == sessionStore.currentSession.id
+                    let isTemporary = isCurrent && sessionStore.isTemporary
                     Button {
                         onSelectSession(item.id)
                         dismiss()
@@ -38,7 +39,7 @@ struct AgentSessionListView: View {
                                     }
                                 }
 
-                                Text("\(item.relativeTimeText) · \(item.messageCount) 条消息")
+                                Text(isTemporary ? "尚未发送消息" : "\(item.relativeTimeText) · \(item.messageCount) 条消息")
                                     .font(.caption2)
                                     .foregroundStyle(AppTheme.secondaryText)
 
@@ -55,19 +56,21 @@ struct AgentSessionListView: View {
                     }
                     .listRowBackground(isCurrent ? AppTheme.softPillBackground : AppTheme.cardBackground)
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        Button(role: .destructive) {
-                            sessionStore.deleteSession(id: item.id)
-                        } label: {
-                            Label("删除", systemImage: "trash")
-                        }
+                        if !isTemporary {
+                            Button(role: .destructive) {
+                                sessionStore.deleteSession(id: item.id)
+                            } label: {
+                                Label("删除", systemImage: "trash")
+                            }
 
-                        Button {
-                            renameTarget = item
-                            renameText = item.title
-                        } label: {
-                            Label("重命名", systemImage: "pencil")
+                            Button {
+                                renameTarget = item
+                                renameText = item.title
+                            } label: {
+                                Label("重命名", systemImage: "pencil")
+                            }
+                            .tint(AppTheme.toggleTint)
                         }
-                        .tint(AppTheme.toggleTint)
                     }
                 }
             }

@@ -15,7 +15,8 @@ class AgentModelTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which('swift'), 'Swift interpreter unavailable')
     def test_model_settings(self):
         sources = [*sorted((AGENT / 'Models').glob('*.swift')),
-                   AGENT / 'Storage/AgentConfigStore.swift', AGENT / 'Runtime/AgentTool.swift',
+                   AGENT / 'Storage/AgentConfigStore.swift', AGENT / 'Storage/AgentSessionStore.swift',
+                   AGENT / 'Runtime/AgentTool.swift',
                    AGENT / 'Runtime/AgentLLMErrorParser.swift', AGENT / 'Runtime/AgentLLMClient.swift',
                    HERE / 'agent_model_tests.swift']
         program = '\n'.join(p.read_text(encoding='utf-8') for p in sources)

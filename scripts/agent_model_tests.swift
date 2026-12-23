@@ -102,5 +102,57 @@ func checkNetwork() async throws {
     let count = await budget.count
     precondition(count == 12)
 }
+@MainActor func checkSessionHistory() throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? fm.removeItem(at: root) }
+    let dir = root.appendingPathComponent("WPA/agent/sessions")
+    let store = AgentSessionStore(appSupport: root)
+    let first = store.currentSession.id
+    store.applyPromptTemplateToCurrentEmptySession(AgentSystemPromptTemplate.builtInNonCustomTemplates[0])
+    store.createNewSession()
+    precondition(store.listedSessions.map(\.id) == [first] && store.summaries.isEmpty)
+    let files = try fm.contentsOfDirectory(atPath: dir.path)
+    precondition(files.isEmpty)
+    precondition(store.currentSession.submit("你好", replacing: nil, consuming: []))
+    store.deriveTitleIfNeeded(from: "你好")
+    store.saveCurrentSession()
+    precondition(store.summaries.map(\.id) == [first] && !store.isTemporary)
+    for _ in 0..<3 {
+        store.createNewSession()
+        let id = store.currentSession.id
+        store.createNewSession()
+        precondition(store.listedSessions.map(\.id) == [id, first])
+        store.selectSession(id: first)
+        precondition(store.listedSessions.map(\.id) == [first])
+    }
+    let old = [AgentSession(), AgentSession()]
+    var queued = AgentSession()
+    queued.queuedMessages = [AgentQueuedMessage(content: "待发")]
+    let named = AgentSession(title: "保留")
+    let legacy = old + [queued, named, store.currentSession]
+    let encoder = JSONEncoder()
+    for session in legacy {
+        try encoder.encode(session).write(to: dir.appendingPathComponent("\(session.id).json"))
+    }
+    try encoder.encode(legacy.map { $0.makeSummary() }).write(to: dir.appendingPathComponent("index.json"))
+    let restored = AgentSessionStore(appSupport: root)
+    precondition(Set(restored.summaries.map(\.id)) == Set([first, queued.id, named.id]))
+    for session in old {
+        precondition(!fm.fileExists(atPath: dir.appendingPathComponent("\(session.id).json").path))
+    }
+    restored.selectSession(id: queued.id)
+    precondition(restored.currentSession.queuedMessages == queued.queuedMessages)
+    restored.currentSession.queuedMessages = []
+    restored.saveCurrentSession()
+    precondition(restored.isTemporary && restored.summaries.count == 2)
+    restored.selectSession(id: first)
+    restored.deleteSession(id: named.id)
+    restored.deleteSession(id: first)
+    precondition(restored.isTemporary && restored.summaries.isEmpty && restored.listedSessions.count == 1)
+    restored.clearAllSessions()
+    precondition(restored.summaries.isEmpty && restored.listedSessions.count == 1)
+}
+try await checkSessionHistory()
 try await checkProfiles()
 try await checkNetwork()

@@ -171,7 +171,11 @@ struct AgentView: View {
                     voiceInput.stopIfNeeded(keepTranscript: true)
                 }
             }
-            .onChange(of: sessionStore.currentSession.id) { _, _ in
+            .onChange(of: sessionStore.currentSession.id, initial: true) { oldID, newID in
+                if sessionStore.isTemporary {
+                    sessionStore.applyPromptTemplateToCurrentEmptySession(configStore.resolvedDefaultPromptTemplate())
+                }
+                guard oldID != newID else { return }
                 voiceInput.stopIfNeeded(keepTranscript: true)
                 runner.bindSession(sessionStore.currentSession.id)
                 editingMessage = nil
