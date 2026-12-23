@@ -465,25 +465,6 @@ struct AgentView: View {
                         }
                 }
             )
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 4)
-                    .onChanged { value in
-                        isUserDraggingScroll = true
-                        lastUserScrollGestureAt = Date()
-                        if value.translation.height > 6 {
-                            isAutoScrollEnabled = false
-                            lastManualScrollAwayAt = Date()
-                        }
-                    }
-                    .onEnded { value in
-                        isUserDraggingScroll = false
-                        lastUserScrollGestureAt = Date()
-                        if value.predictedEndTranslation.height > 20 {
-                            isAutoScrollEnabled = false
-                            lastManualScrollAwayAt = Date()
-                        }
-                    }
-            )
             .onPreferenceChange(AgentBottomAnchorMaxYKey.self) { bottomMaxY in
                 guard scrollViewportHeight > 0, bottomMaxY.isFinite else { return }
                 bottomAnchorMaxY = bottomMaxY
