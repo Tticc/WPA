@@ -20,8 +20,10 @@ if not runtimes:
 runtime = max(runtimes, key=lambda r: tuple(map(int, r["version"].split("."))))
 rid = runtime["identifier"]
 phones = [d for d in inventory["devices"].get(rid, []) if d["isAvailable"] and d["name"].startswith("iPhone")]
-if phones:
-    phone = next((d for d in phones if d["name"] == "iPhone 17 Pro Max"), phones[0])
+single_display = [d for d in phones if "Duo" not in d["name"]]
+if single_display:
+    preferred_names = ("iPhone 18 Pro Max", "iPhone 18 Pro", "iPhone 17 Pro Max", "iPhone 17 Pro")
+    phone = next((d for target in preferred_names for d in single_display if d["name"] == target), single_display[0])
     udid = phone["udid"]
     name = phone["name"]
 else:
