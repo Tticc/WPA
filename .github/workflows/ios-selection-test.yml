@@ -1,0 +1,35 @@
+name: iOS selection diagnostics
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/ios-selection-test.yml'
+      - 'tests/ios-selection/**'
+
+permissions:
+  contents: read
+
+jobs:
+  selection:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Inspect Xcode and simulator SDK
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphonesimulator --show-sdk-version
+          xcrun simctl list runtimes
+      - name: Boot an iOS 27 iPhone and capture the screen
+        run: python3 tests/ios-selection/boot.py
+      - name: Save simulator evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: selection-evidence
+          path: evidence/
+          retention-days: 7
