@@ -30,7 +30,18 @@ jobs:
         run: python3 tests/ios-selection/boot.py
       - name: Generate isolated test project
         run: |
-          command -v xcodegen || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            tmp_dir="$(mktemp -d)"
+            if curl -fsSL --retry 3 "https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip" -o "$tmp_dir/xcodegen.zip" \
+              && unzip -q "$tmp_dir/xcodegen.zip" -d "$tmp_dir" \
+              && [ -x "$tmp_dir/xcodegen/bin/xcodegen" ]; then
+              export PATH="$tmp_dir/xcodegen/bin:$PATH"
+            else
+              echo "Direct XcodeGen download failed, falling back to Homebrew"
+              HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+            fi
+          fi
+          xcodegen --version
           cd tests/ios-selection
           # Use production bubble code without the unrelated tool approval UI.
           sed '/^struct AgentApprovalCardView:/,/^}/d' ../../ios/WPA/Agent/Views/AgentMessageBubble.swift > App/Bubble.swift
