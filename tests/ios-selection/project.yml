@@ -1,0 +1,43 @@
+name: SelectionLab
+options:
+  deploymentTarget:
+    iOS: "17.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    GENERATE_INFOPLIST_FILE: YES
+    TARGETED_DEVICE_FAMILY: "1"
+targets:
+  SelectionLab:
+    type: application
+    platform: iOS
+    sources:
+      - App
+      - ../../ios/WPA/Models/AppTheme.swift
+      - ../../ios/WPA/Agent/Models/AgentMessage.swift
+      - ../../ios/WPA/Agent/Views/AgentMarkdownParser.swift
+      - ../../ios/WPA/Agent/Views/AgentLatexFormatter.swift
+      - ../../ios/WPA/Agent/Views/AgentMarkdownView.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.tticc.SelectionLab
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+  SelectionTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: SelectionLab
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.tticc.SelectionTests
+        TEST_TARGET_NAME: SelectionLab
+schemes:
+  SelectionLab:
+    build:
+      targets:
+        SelectionLab: all
+        SelectionTests: [test]
+    test:
+      targets: [SelectionTests]

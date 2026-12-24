@@ -14,7 +14,9 @@ permissions:
 jobs:
   selection:
     runs-on: xcode-27
-    timeout-minutes: 20
+    timeout-minutes: 25
+    outputs:
+      result: ${{ steps.report.outputs.result }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,6 +28,28 @@ jobs:
           xcrun simctl list runtimes
       - name: Boot an iOS 27 iPhone and capture the screen
         run: python3 tests/ios-selection/boot.py
+      - name: Generate isolated test project
+        run: |
+          command -v xcodegen || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          cd tests/ios-selection
+          # Use production bubble code without the unrelated tool approval UI.
+          sed '/^struct AgentApprovalCardView:/,/^}/d' ../../ios/WPA/Agent/Views/AgentMessageBubble.swift > App/Bubble.swift
+          xcodegen generate
+      - name: Run SwiftUI selection controls
+        shell: bash
+        run: |
+          xcrun simctl io "$SIMULATOR_ID" recordVideo evidence/selection.mp4 &
+          recorder=$!
+          trap 'kill -INT "$recorder" 2>/dev/null || true; wait "$recorder" || true' EXIT
+          xcodebuild test -project tests/ios-selection/SelectionLab.xcodeproj \
+            -scheme SelectionLab -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+            -parallel-testing-enabled NO -resultBundlePath evidence/Selection.xcresult \
+            2>&1 | tee evidence/test.log
+      - name: Summarize observations
+        id: report
+        if: always()
+        run: |
+          python3 tests/ios-selection/report.py
       - name: Save simulator evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -33,3 +57,11 @@ jobs:
           name: selection-evidence
           path: evidence/
           retention-days: 7
+
+  observations:
+    runs-on: ubuntu-latest
+    needs: selection
+    if: always() && needs.selection.outputs.result != ''
+    name: ${{ needs.selection.outputs.result }}
+    steps:
+      - run: echo "See selection-evidence for screenshots and recordings."
