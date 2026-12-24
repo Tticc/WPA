@@ -172,7 +172,7 @@ struct AgentView: View {
                 }
             }
             .onChange(of: sessionStore.currentSession.id, initial: true) { oldID, newID in
-                if sessionStore.isTemporary {
+                if sessionStore.summaries.isEmpty {
                     sessionStore.applyPromptTemplateToCurrentEmptySession(configStore.resolvedDefaultPromptTemplate())
                 }
                 guard oldID != newID else { return }
@@ -468,6 +468,25 @@ struct AgentView: View {
                             scrollViewportHeight = newHeight
                         }
                 }
+            )
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 4)
+                    .onChanged { value in
+                        isUserDraggingScroll = true
+                        lastUserScrollGestureAt = Date()
+                        if value.translation.height > 6 {
+                            isAutoScrollEnabled = false
+                            lastManualScrollAwayAt = Date()
+                        }
+                    }
+                    .onEnded { value in
+                        isUserDraggingScroll = false
+                        lastUserScrollGestureAt = Date()
+                        if value.predictedEndTranslation.height > 20 {
+                            isAutoScrollEnabled = false
+                            lastManualScrollAwayAt = Date()
+                        }
+                    }
             )
             .onPreferenceChange(AgentBottomAnchorMaxYKey.self) { bottomMaxY in
                 guard scrollViewportHeight > 0, bottomMaxY.isFinite else { return }

@@ -18,11 +18,16 @@ final class AgentSessionStore: ObservableObject {
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
 
-    var listedSessions: [AgentSessionSummary] {
-        currentSession.isEmptyPlaceholder ? [currentSession.makeSummary()] + summaries : summaries
-    }
+    private(set) var placeholderID: String?
 
-    var isTemporary: Bool { currentSession.isEmptyPlaceholder }
+    var listedSessions: [AgentSessionSummary] {
+        guard let id = placeholderID, let index = summaries.firstIndex(where: { $0.id == id }),
+              index != 0 else { return summaries }
+        var result = summaries
+        let placeholder = result.remove(at: index)
+        result.insert(placeholder, at: 0)
+        return result
+    }
 
     init(appSupport: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!) {
         self.agentRootDir = appSupport
@@ -41,7 +46,11 @@ final class AgentSessionStore: ObservableObject {
             if UUID(uuidString: item.id) != nil,
                let session = Self.loadSession(id: item.id, from: sessionsDir, decoder: decoder),
                session.id == item.id, session.isEmptyPlaceholder {
-                obsolete.insert(item.id)
+                if placeholderID == nil {
+                    placeholderID = item.id
+                } else if placeholderID != item.id {
+                    obsolete.insert(item.id)
+                }
             }
         }
         summaries = loadedSummaries.filter { !obsolete.contains($0.id) }
@@ -63,12 +72,16 @@ final class AgentSessionStore: ObservableObject {
     }
 
     func createNewSession(using template: AgentSystemPromptTemplate? = nil) {
-        guard !isTemporary else { return }
+        if let id = placeholderID {
+            selectSession(id: id)
+            if currentSession.id == id { return }
+        }
         var fresh = AgentSession()
         if let template {
             fresh.applyPromptTemplate(template)
         }
         currentSession = fresh
+        saveCurrentSession()
     }
 
     func applyPromptTemplateToCurrentEmptySession(_ template: AgentSystemPromptTemplate) {
@@ -98,13 +111,12 @@ final class AgentSessionStore: ObservableObject {
         if var target = Self.loadSession(id: id, from: sessionsDir, decoder: decoder) {
             target.title = cleaned
             target.updatedAt = Date().timeIntervalSince1970
-            persistSession(target)
-            upsertSummary(for: target)
-            persistIndex()
+            save(target)
         }
     }
 
     func deleteSession(id: String) {
+        if placeholderID == id { placeholderID = nil }
         summaries.removeAll { $0.id == id }
         try? fm.removeItem(at: sessionFileURL(id: id))
 
@@ -127,22 +139,35 @@ final class AgentSessionStore: ObservableObject {
             fresh.applyPromptTemplate(template)
         }
         currentSession = fresh
+        placeholderID = nil
         summaries = []
+        saveCurrentSession()
     }
 
     func saveCurrentSession() {
-        if isTemporary {
-            // 最后一条待发消息被撤回时，同一会话重新变为临时状态。
-            let id = currentSession.id
-            if summaries.contains(where: { $0.id == id }) {
-                summaries.removeAll { $0.id == id }
-                if persistIndex() { try? fm.removeItem(at: sessionFileURL(id: id)) }
+        currentSession.updatedAt = Date().timeIntervalSince1970
+        save(currentSession)
+    }
+
+    private func save(_ session: AgentSession) {
+        // 撤回最后一条待发消息或改回默认标题时，复用已有空会话。
+        if session.isEmptyPlaceholder, let id = placeholderID, id != session.id,
+           let existing = Self.loadSession(id: id, from: sessionsDir, decoder: decoder),
+           existing.id == id, existing.isEmptyPlaceholder {
+            if currentSession.id == session.id { currentSession = existing }
+            summaries.removeAll { $0.id == session.id }
+            if persistIndex() {
+                try? fm.removeItem(at: sessionFileURL(id: session.id))
             }
             return
         }
-        currentSession.updatedAt = Date().timeIntervalSince1970
-        persistSession(currentSession)
-        upsertSummary(for: currentSession)
+        if session.isEmptyPlaceholder {
+            placeholderID = session.id
+        } else if placeholderID == session.id {
+            placeholderID = nil
+        }
+        persistSession(session)
+        upsertSummary(for: session)
         persistIndex()
     }
 

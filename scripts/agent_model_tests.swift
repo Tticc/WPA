@@ -111,22 +111,29 @@ func checkNetwork() async throws {
     let first = store.currentSession.id
     store.applyPromptTemplateToCurrentEmptySession(AgentSystemPromptTemplate.builtInNonCustomTemplates[0])
     store.createNewSession()
-    precondition(store.listedSessions.map(\.id) == [first] && store.summaries.isEmpty)
-    let files = try fm.contentsOfDirectory(atPath: dir.path)
-    precondition(files.isEmpty)
+    precondition(store.placeholderID == first && store.summaries.map(\.id) == [first])
+    precondition(AgentSessionStore(appSupport: root).placeholderID == first)
     precondition(store.currentSession.submit("你好", replacing: nil, consuming: []))
     store.deriveTitleIfNeeded(from: "你好")
     store.saveCurrentSession()
-    precondition(store.summaries.map(\.id) == [first] && !store.isTemporary)
+    precondition(store.summaries.map(\.id) == [first] && store.placeholderID == nil)
+    let template = AgentSystemPromptTemplate.builtInNonCustomTemplates[1]
+    store.createNewSession(using: template)
+    let id = store.currentSession.id
     for _ in 0..<3 {
-        store.createNewSession()
-        let id = store.currentSession.id
-        store.createNewSession()
-        precondition(store.listedSessions.map(\.id) == [id, first])
         store.selectSession(id: first)
-        precondition(store.listedSessions.map(\.id) == [first])
+        store.saveCurrentSession()
+        precondition(store.listedSessions.map(\.id) == [id, first])
+        store.createNewSession(using: AgentSystemPromptTemplate.builtInNonCustomTemplates[0])
+        precondition(store.currentSession.id == id && store.currentSession.systemPromptId == template.id)
     }
-    let old = [AgentSession(), AgentSession()]
+    let reopened = AgentSessionStore(appSupport: root)
+    reopened.createNewSession()
+    precondition(reopened.currentSession.id == id && reopened.summaries.count == 2)
+    store.renameSession(id: id, title: "命名")
+    precondition(store.placeholderID == nil)
+    store.deleteSession(id: id)
+    let old = [AgentSession(updatedAt: 1), AgentSession(updatedAt: 2)]
     var queued = AgentSession()
     queued.queuedMessages = [AgentQueuedMessage(content: "待发")]
     let named = AgentSession(title: "保留")
@@ -137,21 +144,25 @@ func checkNetwork() async throws {
     }
     try encoder.encode(legacy.map { $0.makeSummary() }).write(to: dir.appendingPathComponent("index.json"))
     let restored = AgentSessionStore(appSupport: root)
-    precondition(Set(restored.summaries.map(\.id)) == Set([first, queued.id, named.id]))
-    for session in old {
-        precondition(!fm.fileExists(atPath: dir.appendingPathComponent("\(session.id).json").path))
-    }
+    precondition(Set(restored.summaries.map(\.id)) == Set([first, queued.id, named.id, old[1].id]))
+    precondition(restored.listedSessions.first?.id == old[1].id)
+    precondition(!fm.fileExists(atPath: dir.appendingPathComponent("\(old[0].id).json").path))
     restored.selectSession(id: queued.id)
     precondition(restored.currentSession.queuedMessages == queued.queuedMessages)
     restored.currentSession.queuedMessages = []
     restored.saveCurrentSession()
-    precondition(restored.isTemporary && restored.summaries.count == 2)
+    precondition(restored.currentSession.id == old[1].id && restored.summaries.count == 3)
     restored.selectSession(id: first)
+    restored.deleteSession(id: old[1].id)
+    precondition(restored.placeholderID == nil)
+    restored.createNewSession()
+    precondition(restored.placeholderID != nil && restored.placeholderID != old[1].id)
     restored.deleteSession(id: named.id)
     restored.deleteSession(id: first)
-    precondition(restored.isTemporary && restored.summaries.isEmpty && restored.listedSessions.count == 1)
+    precondition(restored.summaries.count == 1)
     restored.clearAllSessions()
-    precondition(restored.summaries.isEmpty && restored.listedSessions.count == 1)
+    precondition(restored.placeholderID == restored.currentSession.id && restored.summaries.count == 1)
+    precondition(AgentSessionStore(appSupport: root).placeholderID == restored.placeholderID)
 }
 try await checkSessionHistory()
 try await checkProfiles()
