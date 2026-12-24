@@ -73,7 +73,11 @@ struct AgentWebFetchTool: AgentTool {
     static func checkAddresses(_ host: String) throws {
         var hints = addrinfo()
         hints.ai_family = AF_UNSPEC
+        #if canImport(Darwin)
         hints.ai_socktype = SOCK_STREAM
+        #else
+        hints.ai_socktype = Int32(SOCK_STREAM.rawValue)
+        #endif
         var first: UnsafeMutablePointer<addrinfo>?
         guard getaddrinfo(host, nil, &hints, &first) == 0, let first else {
             throw FetchFailure(reason: "域名解析失败。")
