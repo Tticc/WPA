@@ -274,6 +274,36 @@ try checkBookConfig()
     precondition(AgentWebFetchTool.isAllowedResolvedAddress([198,18,0,59]))
     precondition(AgentWebFetchTool.isAllowedResolvedAddress([8,8,8,8]))
     precondition(AgentWebFetchTool.isPublicAddress([8,8,8,8]))
+    // IPv6 benchmarking (RFC 5180), DNS64/NAT64 (64:ff9b::/96), and IPv4-mapped IPv6 (::ffff:0:0/96)
+    let benchmarkIPv6: [UInt8] = [0x20, 0x01, 0x00, 0x02, 0x00, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]
+    precondition(!AgentWebFetchTool.isPublicAddress(benchmarkIPv6))
+    precondition(AgentWebFetchTool.isProxyFakeIPAddress(benchmarkIPv6))
+    precondition(AgentWebFetchTool.isAllowedResolvedAddress(benchmarkIPv6))
+    let nat64Public: [UInt8] = [0x00, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0, 8, 8, 8, 8]
+    let nat64FakeIP: [UInt8] = [0x00, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0, 198, 18, 0, 59]
+    let nat64Private: [UInt8] = [0x00, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0, 127, 0, 0, 1]
+    precondition(AgentWebFetchTool.isAllowedResolvedAddress(nat64Public))
+    precondition(AgentWebFetchTool.isAllowedResolvedAddress(nat64FakeIP))
+    precondition(!AgentWebFetchTool.isAllowedResolvedAddress(nat64Private))
+    let mappedPublic: [UInt8] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 8, 8, 8, 8]
+    let mappedFakeIP: [UInt8] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 198, 18, 0, 59]
+    let mappedPrivate: [UInt8] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 10, 0, 0, 1]
+    precondition(AgentWebFetchTool.isAllowedResolvedAddress(mappedPublic))
+    precondition(AgentWebFetchTool.isAllowedResolvedAddress(mappedFakeIP))
+    precondition(!AgentWebFetchTool.isAllowedResolvedAddress(mappedPrivate))
+    let ulaIPv6: [UInt8] = [0xfd, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]
+    precondition(!AgentWebFetchTool.isAllowedResolvedAddress(ulaIPv6))
+    precondition(AgentWebFetchTool.blockedAddressLabel(ulaIPv6) == "IPv6 fd00::/8")
+    let fc00IPv6: [UInt8] = [0xfc, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]
+    precondition(!AgentWebFetchTool.isAllowedResolvedAddress(fc00IPv6))
+    precondition(AgentWebFetchTool.blockedAddressLabel(fc00IPv6) == "IPv6 fc00::/8")
+    precondition(AgentWebFetchTool.blockedAddressLabel(nat64Private) == "IPv6 64:ff9b::/96 -> IPv4 127.0.0.0/8")
+    precondition(AgentWebFetchTool.blockedAddressLabel(mappedPrivate) == "IPv6 ::ffff:0:0/96 -> IPv4 10.0.0.0/8")
+    precondition(AgentWebFetchTool.blockedAddressLabel(Array(repeating: 0, count: 16)) == "IPv6 ::")
+    var loopbackIPv6 = Array(repeating: UInt8(0), count: 16)
+    loopbackIPv6[15] = 1
+    precondition(AgentWebFetchTool.blockedAddressLabel(loopbackIPv6) == "IPv6 ::1")
+    precondition(AgentWebFetchTool.blockedAddressLabel([100, 64, 0, 1]) == "IPv4 100.64.0.0/10")
     func fetch(_ choice: AgentUserApprovalChoice, prompt: String = "fetch") async throws {
         precondition(runner.sendMessage(prompt, sessionStore: store, configStore: config))
         try await waitUntil { runner.pendingApproval != nil }
