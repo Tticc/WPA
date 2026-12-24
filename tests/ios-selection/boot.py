@@ -5,8 +5,8 @@ from pathlib import Path
 import subprocess
 
 
-def simctl(*args):
-    return subprocess.check_output(["xcrun", "simctl", *args], text=True, timeout=240).strip()
+def simctl(*args, timeout=240):
+    return subprocess.check_output(["xcrun", "simctl", *args], text=True, timeout=timeout).strip()
 
 
 out = Path("evidence")
@@ -27,7 +27,7 @@ if phones:
 else:
     name = "iPhone 17 Pro Max"
     udid = simctl("create", name, "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro-Max", rid)
-print(simctl("bootstatus", udid, "-b"))
+print(simctl("bootstatus", udid, "-b", timeout=480))
 simctl("io", udid, "screenshot", str(out / "boot.png"))
 description = f"{name} running {runtime['name']} ({runtime['buildversion']})"
 print(f"::notice::{description} booted and captured")

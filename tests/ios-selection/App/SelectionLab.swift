@@ -14,25 +14,60 @@ private struct Sample: View {
 
     @ViewBuilder private var sample: some View {
         switch variant {
-        case "A": Text(verbatim: sentence).textSelection(.enabled)
-        case "B": Text(AttributedString(sentence)).textSelection(.enabled)
-        case "C":
-            Text((try? AttributedString(markdown: sentence)) ?? AttributedString(sentence))
-                .textSelection(.enabled)
-        case "D": AgentMarkdownView(text: sentence)
-        case "E":
-            Text(AgentMarkdownView.makeInlineAttributedString(sentence))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .textSelection(.enabled)
-        case "F":
-            Text(AgentMarkdownView.makeInlineAttributedString(lines)).textSelection(.enabled)
-        case "G":
+        case "A":
+            // Baseline reproducing reversal: ScrollView + LazyVStack + AgentMessageBubble
             ScrollView {
                 LazyVStack(alignment: .leading) {
                     AgentMessageBubble(message: AgentMessage(role: .assistant, content: lines))
                 }.padding(.top, 100)
             }
-        default: AgentMarkdownView(text: lines)
+        case "B":
+            // Swap LazyVStack -> VStack (keep ScrollView + AgentMessageBubble)
+            ScrollView {
+                VStack(alignment: .leading) {
+                    AgentMessageBubble(message: AgentMessage(role: .assistant, content: lines))
+                }.padding(.top, 100)
+            }
+        case "C":
+            // Drop ScrollView and LazyVStack (keep AgentMessageBubble only)
+            AgentMessageBubble(message: AgentMessage(role: .assistant, content: lines))
+        case "D":
+            // Keep ScrollView + LazyVStack, drop AgentMessageBubble wrapper
+            ScrollView {
+                LazyVStack(alignment: .leading) {
+                    AgentMarkdownView(text: lines)
+                }.padding(.top, 100)
+            }
+        case "E":
+            // Minimal ScrollView + LazyVStack + plain Text
+            ScrollView {
+                LazyVStack(alignment: .leading) {
+                    Text(verbatim: sentence).textSelection(.enabled)
+                }.padding(.top, 100)
+            }
+        case "F":
+            // Minimal ScrollView + VStack + plain Text
+            ScrollView {
+                VStack(alignment: .leading) {
+                    Text(verbatim: sentence).textSelection(.enabled)
+                }.padding(.top, 100)
+            }
+        case "G":
+            // Bubble card styling without ScrollView or footerBar
+            VStack(alignment: .leading, spacing: 10) {
+                AgentMarkdownView(text: lines)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14)
+            .background(AppTheme.cardBackground)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(AppTheme.cardBorder, lineWidth: 1)
+            )
+        default:
+            // Known-good baseline: bare AgentMarkdownView
+            AgentMarkdownView(text: lines)
         }
     }
 
