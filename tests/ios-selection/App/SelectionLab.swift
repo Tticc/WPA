@@ -14,31 +14,108 @@ private struct Sample: View {
 
     @ViewBuilder private var sample: some View {
         let msg = AgentMessage(role: .assistant, content: lines)
+        let richMsg = AgentMessage(
+            role: .assistant,
+            content: lines,
+            reasoning: "思考内容",
+            toolTraces: [
+                AgentToolCallTrace(
+                    id: "t1",
+                    name: "web_search",
+                    displayName: "网页搜索",
+                    arguments: "{}",
+                    resultPreview: "ok",
+                    status: .succeeded,
+                    durationMs: 12
+                )
+            ]
+        )
         switch variant {
         case "A":
-            // Known-bad baseline: BubbleNoFooter (no ScrollView, no footerBar)
-            BubbleNoFooter(message: msg)
+            // Plain Text inside `if !content.isEmpty` inside BareCard
+            VStack(alignment: .leading, spacing: 10) {
+                if !lines.isEmpty {
+                    Text(verbatim: sentence).textSelection(.enabled)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14)
+            .background(AppTheme.cardBackground)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(AppTheme.cardBorder, lineWidth: 1)
+            )
         case "B":
-            // Drop @Environment(\.colorScheme) only
-            BubbleNoEnv(message: msg)
+            // Explicit `else { EmptyView() }` around AgentMarkdownView
+            VStack(alignment: .leading, spacing: 10) {
+                if !lines.isEmpty {
+                    AgentMarkdownView(text: lines)
+                } else {
+                    EmptyView()
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14)
+            .background(AppTheme.cardBackground)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(AppTheme.cardBorder, lineWidth: 1)
+            )
         case "C":
-            // Drop @State only
-            BubbleNoState(message: msg)
+            // `if !content.isEmpty` with NO outer VStack (Group only)
+            Group {
+                if !lines.isEmpty {
+                    AgentMarkdownView(text: lines)
+                }
+            }
         case "D":
-            // Drop outer if/else if message.role only
-            BubbleNoRoleIf(message: msg)
+            // `if !content.isEmpty` inside bare VStack (no card padding/bg/clip/overlay)
+            VStack(alignment: .leading, spacing: 10) {
+                if !lines.isEmpty {
+                    AgentMarkdownView(text: lines)
+                }
+            }
         case "E":
-            // Drop all inner ifs only (keep @Environment, @State, outer role if)
-            BubbleNoInnerIfs(message: msg)
+            // Proposed production fix inside ScrollView + LazyVStack (no `if` wrapping AgentMarkdownView)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    BubbleFixed(message: msg)
+                }.padding(.top, 100)
+            }
         case "F":
-            // Bare struct wrapper around card + AgentMarkdownView (no env, no state, no ifs)
-            BareCard(content: lines)
+            // Proposed production fix with reasoning + toolTraces siblings above content
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    BubbleFixed(message: richMsg)
+                }.padding(.top, 60)
+            }
         case "G":
-            // Only inner `if !content.isEmpty` (no env, no state, no role if)
-            OnlyIfContent(content: lines)
+            // Known-bad OnlyIfContent with `.fixedSize(horizontal: false, vertical: true)`
+            VStack(alignment: .leading, spacing: 10) {
+                if !lines.isEmpty {
+                    AgentMarkdownView(text: lines)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14)
+            .background(AppTheme.cardBackground)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(AppTheme.cardBorder, lineWidth: 1)
+            )
         default:
-            // Only outer `if/else if message.role` (no env, no state, no inner ifs)
-            OnlyRoleIf(message: msg)
+            // Proposed production fix with `if !content.isEmpty` replaced by `opacity` / direct AgentMarkdownView AND user sibling message in ForEach
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    ForEach([AgentMessage(role: .user, content: "提问"), msg]) { item in
+                        BubbleFixed(message: item)
+                    }
+                }.padding(.top, 40)
+            }
         }
     }
 
@@ -59,6 +136,60 @@ private struct Sample: View {
         .tint(AppTheme.primaryText)
         .preferredColorScheme(.light)
         .onAppear { UIPasteboard.general.string = "" }
+    }
+}
+
+private struct BubbleFixed: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let message: AgentMessage
+    var isStreaming: Bool = false
+    @State private var copied: Bool = false
+
+    var body: some View {
+        if message.role == .user {
+            Text(message.content)
+        } else if message.role == .assistant {
+            VStack(alignment: .leading, spacing: 10) {
+                if !message.reasoning.isEmpty {
+                    Text(message.reasoning)
+                }
+                if !message.toolTraces.isEmpty {
+                    VStack(spacing: 6) {
+                        ForEach(message.toolTraces) { trace in
+                            Text(trace.displayName)
+                        }
+                    }
+                }
+                AgentMarkdownView(text: message.content)
+                if message.content.isEmpty && isStreaming && message.reasoning.isEmpty && message.toolTraces.isEmpty {
+                    ProgressView()
+                }
+                if isStreaming {
+                    Text("生成中")
+                } else {
+                    VStack(spacing: 8) {
+                        Divider().overlay(AppTheme.cardBorder)
+                        HStack(spacing: 12) {
+                            Spacer()
+                            Button {} label: {
+                                Label("复制", systemImage: "doc.on.doc")
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(AppTheme.secondaryText)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14)
+            .background(AppTheme.cardBackground)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(AppTheme.cardBorder, lineWidth: 1)
+            )
+        }
     }
 }
 
