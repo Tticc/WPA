@@ -32,71 +32,50 @@ private struct Sample: View {
         )
         switch variant {
         case "A":
-            // Plain Text inside `if !content.isEmpty` inside BareCard
-            VStack(alignment: .leading, spacing: 10) {
-                if !lines.isEmpty {
-                    Text(verbatim: sentence).textSelection(.enabled)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(14)
-            .background(AppTheme.cardBackground)
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(AppTheme.cardBorder, lineWidth: 1)
-            )
+            // Production AgentMessageBubble directly (was reversed before fix)
+            AgentMessageBubble(message: msg)
         case "B":
-            // Explicit `else { EmptyView() }` around AgentMarkdownView
-            VStack(alignment: .leading, spacing: 10) {
-                if !lines.isEmpty {
-                    AgentMarkdownView(text: lines)
-                } else {
-                    EmptyView()
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(14)
-            .background(AppTheme.cardBackground)
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(AppTheme.cardBorder, lineWidth: 1)
-            )
-        case "C":
-            // `if !content.isEmpty` with NO outer VStack (Group only)
-            Group {
-                if !lines.isEmpty {
-                    AgentMarkdownView(text: lines)
-                }
-            }
-        case "D":
-            // `if !content.isEmpty` inside bare VStack (no card padding/bg/clip/overlay)
-            VStack(alignment: .leading, spacing: 10) {
-                if !lines.isEmpty {
-                    AgentMarkdownView(text: lines)
-                }
-            }
-        case "E":
-            // Proposed production fix inside ScrollView + LazyVStack (no `if` wrapping AgentMarkdownView)
+            // Production AgentMessageBubble inside ScrollView + LazyVStack (original Round-1 G)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
-                    BubbleFixed(message: msg)
+                    AgentMessageBubble(message: msg)
+                }.padding(.top, 100)
+            }
+        case "C":
+            // Production AgentMessageBubble with reasoning + toolTraces inside ScrollView + LazyVStack
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    AgentMessageBubble(message: richMsg)
+                }.padding(.top, 60)
+            }
+        case "D":
+            // Production AgentMessageBubble inside chat-like ForEach([user, assistant])
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    ForEach([AgentMessage(role: .user, content: "提问"), msg]) { item in
+                        AgentMessageBubble(message: item)
+                    }
+                }.padding(.top, 40)
+            }
+        case "E":
+            // Production AgentMessageBubble while streaming
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    AgentMessageBubble(message: msg, isStreaming: true)
                 }.padding(.top, 100)
             }
         case "F":
-            // Proposed production fix with reasoning + toolTraces siblings above content
+            // Production AgentMessageBubble with single-line sentence only
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
-                    BubbleFixed(message: richMsg)
-                }.padding(.top, 60)
+                    AgentMessageBubble(message: AgentMessage(role: .assistant, content: sentence))
+                }.padding(.top, 100)
             }
         case "G":
-            // Known-bad OnlyIfContent with `.fixedSize(horizontal: false, vertical: true)`
+            // Negative control: intentionally wrapped in `if !lines.isEmpty` inside card VStack
             VStack(alignment: .leading, spacing: 10) {
                 if !lines.isEmpty {
                     AgentMarkdownView(text: lines)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -108,14 +87,8 @@ private struct Sample: View {
                     .stroke(AppTheme.cardBorder, lineWidth: 1)
             )
         default:
-            // Proposed production fix with `if !content.isEmpty` replaced by `opacity` / direct AgentMarkdownView AND user sibling message in ForEach
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
-                    ForEach([AgentMessage(role: .user, content: "提问"), msg]) { item in
-                        BubbleFixed(message: item)
-                    }
-                }.padding(.top, 40)
-            }
+            // Baseline: bare AgentMarkdownView
+            AgentMarkdownView(text: lines)
         }
     }
 

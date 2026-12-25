@@ -62,9 +62,11 @@ struct AgentMessageBubble: View {
                     }
                 }
 
-                if !message.content.isEmpty {
-                    AgentMarkdownView(text: message.content)
-                } else if isStreaming && message.reasoning.isEmpty && message.toolTraces.isEmpty {
+                // Render AgentMarkdownView unconditionally inside the card VStack:
+                // wrapping it in `if !message.content.isEmpty` triggers an iOS 27 SwiftUI
+                // right-handle textSelection reversal bug inside styled card containers.
+                AgentMarkdownView(text: message.content)
+                if message.content.isEmpty && isStreaming && message.reasoning.isEmpty && message.toolTraces.isEmpty {
                     HStack(spacing: 8) {
                         ProgressView()
                             .controlSize(.small)
