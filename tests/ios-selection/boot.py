@@ -17,20 +17,67 @@ runtimes = [r for r in inventory["runtimes"] if r["isAvailable"] and r["name"].s
 if not runtimes:
     raise SystemExit("::error::No available iOS 27 runtime. Installed: " +
                      ", ".join(r["name"] for r in inventory["runtimes"]))
-runtime = max(runtimes, key=lambda r: tuple(map(int, r["version"].split("."))))
-rid = runtime["identifier"]
-phones = [d for d in inventory["devices"].get(rid, []) if d["isAvailable"] and d["name"].startswith("iPhone")]
-single_display = [d for d in phones if "Duo" not in d["name"]]
-if single_display:
-    preferred_names = ("iPhone 18 Pro Max", "iPhone 18 Pro", "iPhone 17 Pro Max", "iPhone 17 Pro")
-    phone = next((d for target in preferred_names for d in single_display if d["name"] == target), single_display[0])
-    udid = phone["udid"]
-    name = phone["name"]
+
+preferred_names = ("iPhone 18 Pro Max", "iPhone 18 Pro", "iPhone 17 Pro Max", "iPhone 17 Pro")
+
+
+def runtime_key(r):
+    return (tuple(map(int, r["version"].split("."))), "iPhone19-4" not in r["identifier"])
+
+
+def pick_phone(phones):
+    return next((d for target in preferred_names for d in phones if d["name"] == target), phones[0])
+
+
+# Prefer any iOS 27 runtime that already has a single-display (non-Duo) iPhone.
+candidates = []
+for r in runtimes:
+    rid = r["identifier"]
+    phones = [d for d in inventory["devices"].get(rid, []) if d["isAvailable"] and d["name"].startswith("iPhone")]
+    single = [d for d in phones if "Duo" not in d["name"]]
+    if single:
+        candidates.append((r, pick_phone(single)))
+
+if candidates:
+    runtime, phone = max(candidates, key=lambda item: runtime_key(item[0]))
+    rid = runtime["identifier"]
+    udid, name = phone["udid"], phone["name"]
 else:
-    name = "iPhone 17 Pro Max"
-    udid = simctl("create", name, "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro-Max", rid)
+    # Try creating a non-Duo iPhone on a compatible iOS 27 runtime.
+    compatible = [
+        r for r in sorted(runtimes, key=runtime_key, reverse=True)
+        if any(
+            t.get("name", "").startswith("iPhone") and "Duo" not in t.get("name", "")
+            for t in r.get("supportedDeviceTypes", [])
+        )
+    ]
+    if compatible:
+        runtime = compatible[0]
+        rid = runtime["identifier"]
+        types = [
+            t for t in runtime.get("supportedDeviceTypes", [])
+            if t.get("name", "").startswith("iPhone") and "Duo" not in t.get("name", "")
+        ]
+        dtype = next((t for target in preferred_names for t in types if t.get("name") == target), types[0])
+        name = dtype["name"]
+        udid = simctl("create", name, dtype["identifier"], rid)
+    else:
+        # Last resort: use the highest available iOS 27 runtime's Duo device.
+        runtime = max(runtimes, key=runtime_key)
+        rid = runtime["identifier"]
+        phones = [d for d in inventory["devices"].get(rid, []) if d["isAvailable"] and d["name"].startswith("iPhone")]
+        if not phones:
+            raise SystemExit(f"::error::No available iPhone simulator on {runtime['name']} ({rid})")
+        phone = phones[0]
+        udid, name = phone["udid"], phone["name"]
+
+print(f"::notice::Selected {name} on {runtime['name']} ({rid})")
 print(simctl("bootstatus", udid, "-b", timeout=480))
-simctl("io", udid, "screenshot", str(out / "boot.png"))
+shot_args = ["io", udid, "screenshot"]
+if "Duo" in name:
+    shot_args.append("--display=1")
+shot_args.append(str(out / "boot.png"))
+simctl(*shot_args)
 description = f"{name} running {runtime['name']} ({runtime['buildversion']})"
 print(f"::notice::{description} booted and captured")
 with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
