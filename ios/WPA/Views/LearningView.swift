@@ -31,6 +31,11 @@ struct LearningView: View {
                         .id(settings.normalizedBaseURL)
                         .zIndex(1)
                 }
+
+                if selectedChannel == .web {
+                    SafariPortalView()
+                        .zIndex(1)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }

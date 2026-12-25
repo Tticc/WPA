@@ -30,6 +30,7 @@ enum LearningChannel: String, CaseIterable, Identifiable {
     case vocab
     case translate
     case vps
+    case web
 
     var id: String { rawValue }
 
@@ -38,6 +39,7 @@ enum LearningChannel: String, CaseIterable, Identifiable {
         case .vocab: return "词本"
         case .translate: return "翻译"
         case .vps: return "VPS"
+        case .web: return "网页"
         }
     }
 
@@ -45,6 +47,7 @@ enum LearningChannel: String, CaseIterable, Identifiable {
         switch self {
         case .vocab: return "character.book.closed.fill"
         case .vps: return "server.rack"
+        case .web: return "globe"
         case .translate:
             if #available(iOS 18.0, *) {
                 return "translate"
@@ -213,6 +216,9 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
             pendingTab = .learning
         case "translate":
             pendingLearningChannel = .translate
+            pendingTab = .learning
+        case "web":
+            pendingLearningChannel = .web
             pendingTab = .learning
         case "learn", "learning":
             pendingTab = .learning
