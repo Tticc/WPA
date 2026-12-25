@@ -103,7 +103,7 @@
     precondition(!store.applyGeneratedTitle("非空改名后也不覆盖", for: sessionB))
 
     store.clearAllSessions()
-    precondition(invalidated.last == nil)
+    precondition(invalidated.last == .some(nil))
     print("PASS auxiliary HTTP protocol and title persistence")
 }
 
