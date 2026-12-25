@@ -119,13 +119,13 @@ struct ContentView: View {
                         }
                         .foregroundStyle(isSelected ? AppTheme.primaryText : AppTheme.secondaryText)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 44)
+                        .frame(height: AppTheme.ControlSize.touchTarget)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 6)
+            .padding(.horizontal, AppTheme.Spacing.xs)
         }
         .background(
             AppTheme.barGlassBackground

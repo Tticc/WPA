@@ -107,6 +107,15 @@
     kai: '"Kaiti SC", "STKaiti", "KaiTi", "BiauKai", serif',
   };
 
+  // Apple HIG 统一 Design Tokens（与根目录 DESIGN.md / AppTheme / base_theme.css 保持单一事实对齐）
+  const DESIGN_TOKENS = Object.freeze({
+    space: Object.freeze({ xxs: 4, xs: 8, sm: 12, md: 16, lg: 20, xl: 24, xxl: 32, xxxl: 48 }),
+    radius: Object.freeze({ xs: 6, sm: 10, md: 12, lg: 16, xl: 20, pill: 999 }),
+    fontSize: Object.freeze({ micro: 11, caption: 12, callout: 14, body: 15, headline: 16 }),
+    control: Object.freeze({ sm: 36, md: 40, lg: 44 }),
+    layout: Object.freeze({ contentMax: 720 }),
+  });
+
   // 常见全站通用去噪正则（广告/求票/防盗提醒）
   const GLOBAL_NOISE_PATTERNS = [
     /^\s*\(本章完\)\s*$/i,
@@ -1606,7 +1615,7 @@
             <span>书架与最近阅读</span>
             <button type="button" class="ncr-close-btn" data-action="close-sheets">关闭</button>
           </div>
-          <div class="ncr-setting-row" style="padding-top:0;margin-bottom:10px;">
+          <div class="ncr-setting-row ncr-setting-row-first">
             <span class="ncr-label" id="ncr-sheet-autosync-label">自动存本书</span>
             <button type="button" class="ncr-toggle-btn" id="ncr-sheet-autosync-btn" data-action="toggle-book-autosync"></button>
           </div>
@@ -1634,6 +1643,7 @@
     function syncThemeAndTypography() {
       if (!shadowRoot) return;
       const t = THEMES[settings.theme] || THEMES.paper;
+      const tk = DESIGN_TOKENS;
       const fontCss = FONT_FAMILIES[settings.fontFamily] || FONT_FAMILIES.sans;
       const styleEl = shadowRoot.getElementById('ncr-style');
 
@@ -1654,19 +1664,19 @@
           min-height: 100vh;
         }
         .ncr-article {
-          max-width: 740px;
+          max-width: ${tk.layout.contentMax}px;
           margin: 0 auto;
-          padding: calc(env(safe-area-inset-top, 12px) + 28px) ${settings.paddingX}px calc(env(safe-area-inset-bottom, 16px) + 64px);
+          padding: calc(env(safe-area-inset-top, ${tk.space.sm}px) + ${tk.space.xl}px) ${settings.paddingX}px calc(env(safe-area-inset-bottom, ${tk.space.md}px) + ${tk.space.xxxl}px);
         }
         .ncr-book-meta-row {
           display: flex;
           align-items: center;
           justify-content: space-between;
-          gap: 10px;
-          margin-bottom: 8px;
+          gap: ${tk.space.xs}px;
+          margin-bottom: ${tk.space.xs}px;
         }
         .ncr-book-meta {
-          font-size: 13px;
+          font-size: ${tk.fontSize.caption}px;
           color: ${t.muted};
           letter-spacing: 0.02em;
           min-width: 0;
@@ -1675,13 +1685,17 @@
           white-space: nowrap;
         }
         .ncr-autosync-pill {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
           flex-shrink: 0;
+          min-height: ${tk.control.sm}px;
           border: 1px solid ${t.border};
           background: transparent;
           color: ${t.muted};
-          border-radius: 999px;
-          padding: 3px 9px;
-          font-size: 11px;
+          border-radius: ${tk.radius.pill}px;
+          padding: 0 ${tk.space.sm}px;
+          font-size: ${tk.fontSize.caption}px;
           font-weight: 600;
           cursor: pointer;
         }
@@ -1694,8 +1708,8 @@
           font-size: ${Math.round(settings.fontSize * 1.32)}px;
           line-height: 1.38;
           font-weight: 700;
-          margin: 0 0 22px 0;
-          padding-bottom: 14px;
+          margin: 0 0 ${tk.space.lg}px 0;
+          padding-bottom: ${tk.space.sm}px;
           border-bottom: 1px solid ${t.border};
           color: ${t.text};
         }
@@ -1715,23 +1729,23 @@
         .ncr-img-wrap img {
           max-width: 100%;
           height: auto;
-          border-radius: 6px;
+          border-radius: ${tk.radius.xs}px;
         }
         .ncr-inline-nav {
           display: flex;
-          gap: 10px;
-          margin-top: 36px;
-          padding-top: 20px;
+          gap: ${tk.space.xs}px;
+          margin-top: ${tk.space.xxl}px;
+          padding-top: ${tk.space.lg}px;
           border-top: 1px solid ${t.border};
         }
         .ncr-inline-btn {
           flex: 1;
-          min-height: 46px;
-          border-radius: 12px;
+          min-height: ${tk.control.lg}px;
+          border-radius: ${tk.radius.md}px;
           border: 1px solid ${t.border};
           background: ${t.btnBg};
           color: ${t.text};
-          font-size: 15px;
+          font-size: ${tk.fontSize.body}px;
           font-weight: 600;
           cursor: pointer;
         }
@@ -1749,8 +1763,8 @@
           right: 0;
           z-index: 2147483640;
           background: ${t.barBg};
-          backdrop-filter: blur(12px);
-          -webkit-backdrop-filter: blur(12px);
+          backdrop-filter: blur(16px);
+          -webkit-backdrop-filter: blur(16px);
           border-color: ${t.border};
           display: flex;
           align-items: center;
@@ -1758,9 +1772,9 @@
         }
         .ncr-topbar {
           top: 0;
-          padding: calc(env(safe-area-inset-top, 0px) + 8px) 12px 10px;
+          padding: calc(env(safe-area-inset-top, 0px) + ${tk.space.xs}px) ${tk.space.sm}px ${tk.space.xs}px;
           border-bottom: 1px solid ${t.border};
-          gap: 8px;
+          gap: ${tk.space.xs}px;
           transform: translateY(-105%);
           opacity: 0;
           pointer-events: none;
@@ -1772,9 +1786,9 @@
         }
         .ncr-bottombar {
           bottom: 0;
-          padding: 10px 12px calc(env(safe-area-inset-bottom, 0px) + 10px);
+          padding: ${tk.space.xs}px ${tk.space.sm}px calc(env(safe-area-inset-bottom, 0px) + ${tk.space.xs}px);
           border-top: 1px solid ${t.border};
-          gap: 10px;
+          gap: ${tk.space.xs}px;
           transform: translateY(105%);
           opacity: 0;
           pointer-events: none;
@@ -1787,7 +1801,7 @@
         .ncr-topbar-title {
           flex: 1;
           min-width: 0;
-          font-size: 13px;
+          font-size: ${tk.fontSize.callout}px;
           color: ${t.muted};
           text-align: center;
           white-space: nowrap;
@@ -1796,27 +1810,27 @@
         }
         .ncr-topbar-right {
           display: flex;
-          gap: 6px;
+          gap: ${tk.space.xs}px;
         }
         .ncr-bar-btn {
-          min-height: 36px;
-          padding: 0 11px;
-          border-radius: 9px;
+          min-height: ${tk.control.sm}px;
+          padding: 0 ${tk.space.sm}px;
+          border-radius: ${tk.radius.sm}px;
           border: 1px solid ${t.border};
           background: ${t.cardBg};
           color: ${t.text};
-          font-size: 13px;
-          font-weight: 500;
+          font-size: ${tk.fontSize.callout}px;
+          font-weight: 600;
           cursor: pointer;
         }
         .ncr-nav-btn {
           flex: 1;
-          min-height: 44px;
-          border-radius: 11px;
+          min-height: ${tk.control.lg}px;
+          border-radius: ${tk.radius.md}px;
           border: 1px solid ${t.border};
           background: ${t.cardBg};
           color: ${t.text};
-          font-size: 15px;
+          font-size: ${tk.fontSize.body}px;
           font-weight: 600;
           cursor: pointer;
         }
@@ -1834,14 +1848,16 @@
           right: 0;
           bottom: 0;
           z-index: 2147483644;
+          max-width: ${tk.layout.contentMax}px;
+          margin: 0 auto;
           max-height: 80vh;
           overflow-y: auto;
           background: ${t.cardBg};
           color: ${t.text};
-          border-top-left-radius: 18px;
-          border-top-right-radius: 18px;
+          border-top-left-radius: ${tk.radius.xl}px;
+          border-top-right-radius: ${tk.radius.xl}px;
           border-top: 1px solid ${t.border};
-          padding: 16px 18px calc(env(safe-area-inset-bottom, 0px) + 18px);
+          padding: ${tk.space.md}px ${tk.space.md}px calc(env(safe-area-inset-bottom, 0px) + ${tk.space.lg}px);
           transform: translateY(105%);
           transition: transform 0.24s ease;
         }
@@ -1852,50 +1868,58 @@
           display: flex;
           justify-content: space-between;
           align-items: center;
-          font-size: 16px;
+          font-size: ${tk.fontSize.headline}px;
           font-weight: 700;
-          margin-bottom: 14px;
+          margin-bottom: ${tk.space.md}px;
         }
         .ncr-close-btn {
+          min-height: ${tk.control.sm}px;
           border: none;
           background: ${t.accent};
           color: #fff;
-          border-radius: 8px;
-          padding: 6px 14px;
-          font-size: 13px;
+          border-radius: ${tk.radius.sm}px;
+          padding: 0 ${tk.space.md}px;
+          font-size: ${tk.fontSize.callout}px;
           font-weight: 600;
+          cursor: pointer;
         }
         .ncr-setting-row {
           display: flex;
           align-items: center;
           justify-content: space-between;
-          padding: 10px 0;
+          padding: ${tk.space.sm}px 0;
           border-bottom: 1px solid ${t.border};
-          gap: 10px;
+          gap: ${tk.space.sm}px;
+        }
+        .ncr-setting-row-first {
+          padding-top: 0;
+          margin-bottom: ${tk.space.sm}px;
         }
         .ncr-setting-row:last-child { border-bottom: none; }
-        .ncr-setting-col { flex-direction: column; align-items: stretch; gap: 8px; }
+        .ncr-setting-col { flex-direction: column; align-items: stretch; gap: ${tk.space.xs}px; }
         .ncr-input {
-          width: 100%; height: 38px; padding: 0 10px; border-radius: 9px;
+          width: 100%; height: ${tk.control.md}px; padding: 0 ${tk.space.sm}px; border-radius: ${tk.radius.md}px;
           border: 1px solid ${t.border}; background: ${t.bg}; color: ${t.text};
-          font-size: 14px;
+          font-size: ${tk.fontSize.callout}px;
         }
-        .ncr-vps-bar { display: flex; gap: 8px; margin-bottom: 12px; }
+        .ncr-vps-bar { display: flex; gap: ${tk.space.xs}px; margin-bottom: ${tk.space.sm}px; }
         .ncr-vps-btn {
-          flex: 1; min-height: 40px; border-radius: 10px; border: 1px solid ${t.border};
-          background: ${t.bg}; color: ${t.text}; font-size: 13px; font-weight: 600; cursor: pointer;
+          flex: 1; min-height: ${tk.control.md}px; border-radius: ${tk.radius.md}px; border: 1px solid ${t.border};
+          background: ${t.bg}; color: ${t.text}; font-size: ${tk.fontSize.callout}px; font-weight: 600; cursor: pointer;
         }
         .ncr-vps-btn.ncr-primary { background: ${t.accent}; color: #fff; border-color: transparent; }
-        .ncr-label { font-size: 14px; }
-        .ncr-label b { color: ${t.accent}; font-weight: 600; margin-left: 4px; }
+        .ncr-label { font-size: ${tk.fontSize.callout}px; }
+        .ncr-label b { color: ${t.accent}; font-weight: 600; margin-left: ${tk.space.xxs}px; }
         .ncr-theme-grid {
           display: flex;
-          gap: 8px;
+          gap: ${tk.space.xxs}px;
+          flex-wrap: wrap;
         }
         .ncr-theme-chip {
-          padding: 7px 10px;
-          border-radius: 9px;
-          font-size: 12px;
+          min-height: ${tk.control.sm}px;
+          padding: 0 ${tk.space.xs}px;
+          border-radius: ${tk.radius.sm}px;
+          font-size: ${tk.fontSize.caption}px;
           font-weight: 600;
           border: 2px solid transparent;
           cursor: pointer;
@@ -1905,16 +1929,16 @@
         }
         .ncr-step-group, .ncr-pill-group {
           display: flex;
-          gap: 8px;
+          gap: ${tk.space.xs}px;
         }
         .ncr-step-btn, .ncr-pill-btn, .ncr-toggle-btn {
-          min-height: 34px;
-          padding: 0 12px;
-          border-radius: 8px;
+          min-height: ${tk.control.sm}px;
+          padding: 0 ${tk.space.sm}px;
+          border-radius: ${tk.radius.sm}px;
           border: 1px solid ${t.border};
           background: ${t.bg};
           color: ${t.text};
-          font-size: 13px;
+          font-size: ${tk.fontSize.callout}px;
           font-weight: 500;
           cursor: pointer;
         }
@@ -1925,35 +1949,35 @@
         }
         .ncr-history-item {
           display: block;
-          padding: 11px 10px;
-          margin-bottom: 8px;
-          border-radius: 10px;
+          padding: ${tk.space.sm}px;
+          margin-bottom: ${tk.space.xs}px;
+          border-radius: ${tk.radius.sm}px;
           background: ${t.bg};
           border: 1px solid ${t.border};
           color: ${t.text};
           text-decoration: none;
         }
-        .ncr-history-book { font-size: 14px; font-weight: 600; margin-bottom: 3px; }
-        .ncr-history-ch { font-size: 12px; color: ${t.muted}; }
+        .ncr-history-book { font-size: ${tk.fontSize.callout}px; font-weight: 600; margin-bottom: ${tk.space.xxs}px; }
+        .ncr-history-ch { font-size: ${tk.fontSize.caption}px; color: ${t.muted}; }
         .ncr-safe-probe {
           position: fixed;
           inset: 0;
-          padding-top: env(safe-area-inset-top, 44px);
-          padding-bottom: env(safe-area-inset-bottom, 20px);
+          padding-top: env(safe-area-inset-top, ${tk.control.lg}px);
+          padding-bottom: env(safe-area-inset-bottom, ${tk.space.lg}px);
           pointer-events: none;
           visibility: hidden;
         }
         .ncr-toast {
           position: fixed;
           left: 50%;
-          bottom: calc(env(safe-area-inset-bottom, 0px) + 74px);
+          bottom: calc(env(safe-area-inset-bottom, 0px) + ${tk.control.lg + tk.space.xxl}px);
           transform: translateX(-50%);
           z-index: 2147483645;
-          background: rgba(25, 25, 28, 0.88);
+          background: rgba(17, 24, 39, 0.90);
           color: #fff;
-          padding: 8px 16px;
-          border-radius: 20px;
-          font-size: 13px;
+          padding: ${tk.space.xs}px ${tk.space.md}px;
+          border-radius: ${tk.radius.pill}px;
+          font-size: ${tk.fontSize.callout}px;
           opacity: 0;
           pointer-events: none;
           transition: opacity 0.2s ease;
@@ -2878,25 +2902,27 @@
 
     function ensureFloatingPill() {
       if (!floatingPill) {
+        const tk = DESIGN_TOKENS;
         floatingPill = doc.createElement('button');
         floatingPill.type = 'button';
         floatingPill.id = 'ncr-floating-pill';
         floatingPill.textContent = '净读';
         floatingPill.style.cssText = [
           'position:fixed',
-          'right:14px',
-          'bottom:calc(env(safe-area-inset-bottom, 0px) + 18px)',
+          `right:${tk.space.md}px`,
+          `bottom:calc(env(safe-area-inset-bottom, 0px) + ${tk.space.lg}px)`,
           'z-index:2147483645',
-          'padding:9px 15px',
-          'border-radius:999px',
-          'border:1px solid rgba(0,0,0,0.12)',
-          'background:rgba(40,36,31,0.88)',
-          'color:#f6f1e7',
-          'font-size:14px',
+          `min-height:${tk.control.md}px`,
+          `padding:0 ${tk.space.md}px`,
+          `border-radius:${tk.radius.pill}px`,
+          'border:1px solid rgba(255,255,255,0.14)',
+          'background:rgba(17,24,39,0.88)',
+          'color:#f4fbfc',
+          `font-size:${tk.fontSize.callout}px`,
           'font-weight:600',
-          'box-shadow:0 4px 14px rgba(0,0,0,0.22)',
-          'backdrop-filter:blur(8px)',
-          '-webkit-backdrop-filter:blur(8px)',
+          'box-shadow:0 4px 14px rgba(17,24,39,0.22)',
+          'backdrop-filter:blur(16px)',
+          '-webkit-backdrop-filter:blur(16px)',
           'cursor:pointer',
         ].join(';');
         floatingPill.addEventListener('click', () => {
@@ -3288,6 +3314,18 @@
 
     // 启动判定
     function start() {
+      const isLocalDesignPreview =
+        (urlObj.hostname === '127.0.0.1' || urlObj.hostname === 'localhost') &&
+        urlObj.pathname === '/__design_preview__/userscript';
+      if (isLocalDesignPreview) {
+        const previewData = extractChapterData(doc, currentUrl, null, true);
+        if (previewData && !previewData.cfBlocked) {
+          renderChapter(previewData, { pushState: false });
+        } else {
+          ensureFloatingPill();
+        }
+        return;
+      }
       const urlMatchedChapter =
         profile && typeof profile.isChapterUrl === 'function'
           ? profile.isChapterUrl(urlObj, doc)

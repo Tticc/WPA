@@ -118,12 +118,12 @@ struct AgentComposerBar: View {
                     } label: {
                         Image(systemName: voiceInput.isActive ? "mic.fill" : "mic")
                             .font(.subheadline.weight(.semibold))
-                            .frame(width: 34, height: 34)
+                            .frame(width: AppTheme.ControlSize.compact, height: AppTheme.ControlSize.compact)
                             .background(voiceInput.isActive ? AppTheme.softPillBackground : AppTheme.unselectedFill)
                             .foregroundStyle(voiceInput.isActive ? AppTheme.toggleTint : AppTheme.secondaryText)
-                            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.md, style: .continuous))
                             .overlay(
-                                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                RoundedRectangle(cornerRadius: AppTheme.Radius.md, style: .continuous)
                                     .stroke(voiceInput.isActive ? AppTheme.toggleTint.opacity(0.6) : .clear, lineWidth: 1)
                             )
                     }
@@ -156,21 +156,21 @@ struct AgentComposerBar: View {
                     } label: {
                         Image(systemName: showStop ? "stop.fill" : (runner.delivery.editingID == nil ? "arrow.up" : "checkmark"))
                             .font(.subheadline.weight(.semibold))
-                            .frame(width: 34, height: 34)
+                            .frame(width: AppTheme.ControlSize.compact, height: AppTheme.ControlSize.compact)
                             .background(sendButtonBackground.opacity((showStop || canSend) ? 1.0 : 0.35))
                             .foregroundStyle(sendButtonForeground)
-                            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.md, style: .continuous))
                     }
                     .buttonStyle(.plain)
                     .disabled(!showStop && !canSend)
                     .accessibilityLabel(buttonLabel)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
+                .padding(.horizontal, AppTheme.Spacing.xs)
+                .padding(.vertical, AppTheme.Spacing.xs)
                 .background(AppTheme.cardBackground)
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.xl, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    RoundedRectangle(cornerRadius: AppTheme.Radius.xl, style: .continuous)
                         .stroke(voiceInput.isActive ? AppTheme.toggleTint.opacity(0.75) : AppTheme.cardBorder, lineWidth: voiceInput.isActive ? 1.3 : 1)
                 )
 
@@ -182,9 +182,9 @@ struct AgentComposerBar: View {
                 AgentContextMeter(runner: runner, sessionStore: sessionStore, configStore: configStore,
                                   draft: text.wrappedValue, editing: isEditing || voiceInput.isActive)
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 8)
-            .padding(.bottom, 5)
+            .padding(.horizontal, AppTheme.Spacing.sm)
+            .padding(.top, AppTheme.Spacing.xs)
+            .padding(.bottom, AppTheme.Spacing.xxs)
             .background(AppTheme.barGlassBackground)
         }
         .animation(.easeInOut(duration: 0.2), value: voiceInput.phase)

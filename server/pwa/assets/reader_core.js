@@ -1121,7 +1121,7 @@
     var meta = document.getElementById('ncr-theme-color');
     if (meta) {
       var dark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-      meta.setAttribute('content', dark ? '#0f0f11' : '#f6f1e7');
+      meta.setAttribute('content', dark ? '#0f171a' : '#f4fbfc');
     }
     try { localStorage.setItem(LAST_KEY, JSON.stringify({ type: 'home', ts: Date.now() })); } catch (e) {}
     if (typeof window.__NCR_REFRESH_BOOKSHELF__ === 'function') {

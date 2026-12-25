@@ -203,8 +203,13 @@ def render_not_found_html(message: str, clear_last_view: bool = True) -> str:
 <title>{esc(message)} - 小说书架</title>
 <style>
 {BASE_THEME_CSS}
-  .box {{ max-width: 420px; margin: 48px auto; background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 24px; text-align: center; }}
-  h1 {{ font-size: 18px; margin: 0 0 14px; }}
+  .box {{
+    max-width: var(--card-narrow-max); margin: var(--space-3xl) auto;
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: var(--radius-xl); padding: var(--space-xl);
+    text-align: center; box-shadow: var(--shadow-card);
+  }}
+  h1 {{ font-size: var(--fs-title2); margin: 0 0 var(--space-md); }}
 </style>
 {clear_js}
 </head>
@@ -316,7 +321,7 @@ def render_bookshelf_html(books: list[dict], query: str = "", notice: str = "") 
 <html lang="zh-CN">
 <head>
 {PWA_META_COMMON}
-<meta name="theme-color" id="ncr-theme-color" content="#f6f1e7">
+<meta name="theme-color" id="ncr-theme-color" content="#f4fbfc">
 {PWA_THEME_COLOR_AUTO}
 {READER_THEME_BOOT_SCRIPT}
 {PWA_HOME_BOOT_SCRIPT}
@@ -329,7 +334,7 @@ def render_bookshelf_html(books: list[dict], query: str = "", notice: str = "") 
 </head>
 <body>
   <div id="ncr-boot-splash">
-    <div style="font-size:16px;font-weight:600;">正在恢复上次阅读...</div>
+    <div class="boot-splash-title">正在恢复上次阅读...</div>
     <button type="button" class="btn" id="ncr-boot-cancel">直接查看书架</button>
   </div>
   <div id="bookshelf-root">
@@ -498,44 +503,45 @@ def render_book_toc_html(
 <title>{esc(book["book_title"])} - 离线目录</title>
 <style>
 {BASE_THEME_CSS}
-  .topbar {{ display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }}
-  .head-card {{ background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 14px 15px; margin-bottom: 12px; }}
-  .head-card h1 {{ font-size: 19px; margin: 0 0 6px; }}
-  .sub {{ font-size: 13px; color: var(--muted); margin-bottom: 12px; }}
-  .head-actions {{ display: flex; gap: 8px; flex-wrap: wrap; }}
-  .search-bar {{ display: flex; gap: 8px; margin-bottom: 12px; }}
+  .topbar {{ display: flex; justify-content: space-between; align-items: center; gap: var(--space-xs); margin-bottom: var(--space-md); flex-wrap: wrap; }}
+  .topbar-actions {{ display: flex; gap: var(--space-xs); flex-wrap: wrap; }}
+  .head-card {{ background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-md); margin-bottom: var(--space-sm); box-shadow: var(--shadow-card); }}
+  .head-card h1 {{ font-size: var(--fs-title2); margin: 0 0 var(--space-xs); line-height: 1.35; }}
+  .sub {{ font-size: var(--fs-callout); color: var(--muted); margin-bottom: var(--space-sm); }}
+  .head-actions {{ display: flex; gap: var(--space-xs); flex-wrap: wrap; }}
+  .search-bar {{ display: flex; gap: var(--space-xs); margin-bottom: var(--space-sm); }}
   input[type="search"] {{
-    flex: 1; min-width: 0; height: 40px; padding: 0 12px; border-radius: 10px;
-    border: 1px solid var(--border); background: var(--card); color: var(--text); font-size: 14px;
+    flex: 1; min-width: 0; height: var(--ctrl-md); padding: 0 var(--space-sm); border-radius: var(--radius-md);
+    border: 1px solid var(--border); background: var(--card); color: var(--text); font-family: inherit; font-size: var(--fs-body);
   }}
-  .pager {{ display: flex; gap: 8px; align-items: center; margin: 12px 0; }}
+  .pager {{ display: flex; gap: var(--space-xs); align-items: center; margin: var(--space-sm) 0; }}
   .page-select {{
-    flex: 1; min-width: 0; height: 38px; padding: 0 10px; border-radius: 10px;
-    border: 1px solid var(--border); background: var(--card); color: var(--text); font-size: 14px; font-weight: 600;
+    flex: 1; min-width: 0; height: var(--ctrl-md); padding: 0 var(--space-sm); border-radius: var(--radius-md);
+    border: 1px solid var(--border); background: var(--card); color: var(--text); font-family: inherit; font-size: var(--fs-callout); font-weight: 600;
   }}
-  .btn.disabled {{ opacity: 0.4; pointer-events: none; }}
-  .toc-list {{ background: var(--card); border: 1px solid var(--border); border-radius: 14px; overflow: hidden; }}
-  .toc-row {{ display: flex; align-items: center; border-bottom: 1px solid var(--border); padding: 2px 10px 2px 0; }}
+  .toc-list {{ background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; box-shadow: var(--shadow-card); }}
+  .toc-row {{ display: flex; align-items: center; border-bottom: 1px solid var(--border); padding: var(--space-2xs) var(--space-sm) var(--space-2xs) 0; }}
   .toc-row:last-child {{ border-bottom: none; }}
-  .toc-row.current {{ background: rgba(154, 91, 19, 0.08); }}
-  .toc-link {{ flex: 1; min-width: 0; padding: 12px 14px; text-decoration: none; color: var(--text); }}
-  .toc-title {{ font-size: 15px; font-weight: 600; margin-bottom: 3px; word-break: break-word; }}
-  .toc-meta {{ font-size: 12px; color: var(--muted); }}
-  .cur-badge {{ display: inline-block; font-size: 11px; background: var(--accent); color: #fff; padding: 1px 6px; border-radius: 5px; margin-left: 6px; vertical-align: middle; }}
-  .complete-badge {{ display: inline-block; font-size: 12px; background: rgba(217, 119, 6, 0.16); color: #b45309; padding: 2px 8px; border-radius: 6px; margin-left: 8px; vertical-align: middle; font-weight: 600; }}
-  @media (prefers-color-scheme: dark) {{
-    .complete-badge {{ background: rgba(251, 191, 36, 0.20); color: #fcd34d; }}
-  }}
+  .toc-row.current {{ background: var(--accent-soft); }}
+  .toc-link {{ flex: 1; min-width: 0; min-height: var(--ctrl-lg); display: flex; flex-direction: column; justify-content: center; padding: var(--space-sm) var(--space-md); text-decoration: none; color: var(--text); }}
+  .toc-title {{ font-size: var(--fs-body); font-weight: 600; margin-bottom: var(--space-2xs); word-break: break-word; }}
+  .toc-meta {{ font-size: var(--fs-caption); color: var(--muted); }}
+  .cur-badge {{ display: inline-block; font-size: var(--fs-micro); background: var(--accent); color: var(--accent-fg); padding: 2px var(--space-xs); border-radius: var(--radius-xs); margin-left: var(--space-xs); vertical-align: middle; }}
+  .complete-badge {{ display: inline-block; font-size: var(--fs-caption); background: var(--lemon-bg); color: var(--lemon-fg); padding: 2px var(--space-xs); border-radius: var(--radius-xs); margin-left: var(--space-xs); vertical-align: middle; font-weight: 600; }}
   .inline-form {{ margin: 0; }}
-  .del-btn {{ border: 1px solid var(--border); background: transparent; color: var(--muted); border-radius: 8px; padding: 5px 9px; font-size: 12px; cursor: pointer; }}
-  .empty {{ padding: 28px; text-align: center; color: var(--muted); font-size: 14px; }}
+  .del-btn {{
+    min-height: var(--ctrl-sm); border: 1px solid var(--border); background: var(--surface-muted);
+    color: var(--muted); border-radius: var(--radius-sm); padding: 0 var(--space-sm);
+    font-family: inherit; font-size: var(--fs-caption); font-weight: 600; cursor: pointer;
+  }}
+  .empty {{ padding: var(--space-2xl) var(--space-md); text-align: center; color: var(--muted); font-size: var(--fs-callout); }}
 </style>
 </head>
 <body>
   <div class="wrap">
     <div class="topbar">
       <a class="btn" href="/?home=1" data-go-home="1">← 返回书架</a>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <div class="topbar-actions">
         {locate_btn}
         <a class="btn" href="{esc(toggle_order_href)}">{"切回正序" if desc else "倒序看最新"}</a>
       </div>
@@ -593,25 +599,28 @@ def render_sync_result_html(book_title: str, chapter_title: str, chapter_url: st
 {PWA_THEME_COLOR_AUTO}
 <title>已同步到 VPS 书架</title>
 <style>
-  body {{ font-family: -apple-system, sans-serif; background: #f6f1e7; color: #2b241d; margin: 0; padding: calc(env(safe-area-inset-top, 0px) + 36px) 20px calc(env(safe-area-inset-bottom, 0px) + 20px); text-align: center; }}
-  .card {{ max-width: 420px; margin: 0 auto; background: #fffdf8; border-radius: 16px; padding: 24px; box-shadow: 0 4px 16px rgba(0,0,0,0.06); }}
-  h1 {{ font-size: 19px; margin: 0 0 8px; }}
-  p {{ font-size: 14px; color: #6e6253; line-height: 1.6; }}
-  .actions {{ display: flex; gap: 10px; margin-top: 18px; }}
-  a {{ flex: 1; padding: 12px; border-radius: 10px; text-decoration: none; font-weight: 600; font-size: 14px; }}
-  .primary {{ background: #9a5b13; color: #fff; }}
-  .secondary {{ background: #efe7d8; color: #2b241d; }}
+{BASE_THEME_CSS}
+  .sync-card {{
+    max-width: var(--card-narrow-max); margin: var(--space-2xl) auto;
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: var(--radius-xl); padding: var(--space-xl);
+    box-shadow: var(--shadow-card); text-align: center;
+  }}
+  h1 {{ font-size: var(--fs-title2); margin: 0 0 var(--space-xs); }}
+  p {{ font-size: var(--fs-callout); color: var(--muted); line-height: 1.6; margin: var(--space-xs) 0; }}
+  .actions {{ display: flex; gap: var(--space-xs); margin-top: var(--space-lg); }}
+  .actions .btn {{ flex: 1; min-height: var(--ctrl-lg); }}
 </style>
 {auto_js}
 </head>
 <body>
-  <div class="card">
+  <div class="sync-card">
     <h1>已同步到 VPS 书架</h1>
     <p><strong>{esc(book_title)}</strong><br>{esc(chapter_title)}</p>
     <p>{"正在自动返回阅读页面..." if auto_return else "进度已保存。"}</p>
     <div class="actions">
-      <a class="primary" href="{esc(chapter_url)}">继续阅读</a>
-      <a class="secondary" href="/?home=1" data-go-home="1">查看书架</a>
+      <a class="btn primary" href="{esc(chapter_url)}">继续阅读</a>
+      <a class="btn" href="/?home=1" data-go-home="1">查看书架</a>
     </div>
   </div>
 </body>

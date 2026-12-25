@@ -31,10 +31,10 @@ struct AgentMessageBubble: View {
                     .font(.subheadline)
                     .foregroundStyle(userBubbleForeground)
                     .textSelection(.enabled)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
+                    .padding(.horizontal, AppTheme.Spacing.md)
+                    .padding(.vertical, AppTheme.Spacing.xs)
                     .background(userBubbleBackground)
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.lg, style: .continuous))
                     .contextMenu {
                         if let onEdit {
                             Button(action: onEdit) {
@@ -91,11 +91,11 @@ struct AgentMessageBubble: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(14)
+            .padding(AppTheme.Spacing.md)
             .background(AppTheme.cardBackground)
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.lg, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                RoundedRectangle(cornerRadius: AppTheme.Radius.lg, style: .continuous)
                     .stroke(AppTheme.cardBorder, lineWidth: 1)
             )
         }
@@ -151,9 +151,9 @@ struct AgentMessageBubble: View {
             }
         }
         .background(AppTheme.unselectedFill)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.sm, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: AppTheme.Radius.sm, style: .continuous)
                 .stroke(AppTheme.cardBorder, lineWidth: 1)
         )
         .onAppear {
@@ -287,9 +287,9 @@ struct AgentToolTraceRow: View {
             }
         }
         .background(AppTheme.unselectedFill)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.sm, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: AppTheme.Radius.sm, style: .continuous)
                 .stroke(AppTheme.cardBorder, lineWidth: 1)
         )
     }
@@ -477,9 +477,9 @@ struct AgentCodeBlockView: View {
             }
         }
         .background(AppTheme.unselectedFill)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.sm, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: AppTheme.Radius.sm, style: .continuous)
                 .stroke(AppTheme.cardBorder, lineWidth: 1)
         )
     }

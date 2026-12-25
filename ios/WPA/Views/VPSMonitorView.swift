@@ -15,7 +15,7 @@ struct VPSMonitorView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
                 HStack {
                     Text("VPS 监控").font(.title2.bold())
                     Spacer()
@@ -56,7 +56,9 @@ struct VPSMonitorView: View {
                     ProgressView("正在获取监控数据…").frame(maxWidth: .infinity).padding(.top, 60)
                 }
             }
-            .padding(16)
+            .frame(maxWidth: AppTheme.Layout.readableMaxWidth, alignment: .leading)
+            .padding(AppTheme.Spacing.md)
+            .frame(maxWidth: .infinity)
         }
         .scrollBounceBehavior(.always)
         .foregroundStyle(AppTheme.primaryText)
@@ -199,10 +201,10 @@ struct VPSMonitorView: View {
     }
 
     private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 12, content: content)
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.sm, content: content)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(16)
-            .background(AppTheme.cardBackground, in: RoundedRectangle(cornerRadius: 18))
-            .overlay(RoundedRectangle(cornerRadius: 18).stroke(AppTheme.cardBorder))
+            .padding(AppTheme.Spacing.md)
+            .background(AppTheme.cardBackground, in: RoundedRectangle(cornerRadius: AppTheme.Radius.lg, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: AppTheme.Radius.lg, style: .continuous).stroke(AppTheme.cardBorder))
     }
 }

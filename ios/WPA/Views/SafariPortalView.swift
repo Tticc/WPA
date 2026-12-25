@@ -16,17 +16,17 @@ struct SafariPortalView: View {
             SeaSaltBackgroundView()
 
             VStack {
-                VStack(spacing: 16) {
+                VStack(spacing: AppTheme.Spacing.md) {
                     ZStack {
-                        RoundedRectangle(cornerRadius: 16)
+                        RoundedRectangle(cornerRadius: AppTheme.Radius.lg, style: .continuous)
                             .fill(AppTheme.softPillBackground)
-                            .frame(width: 56, height: 56)
+                            .frame(width: AppTheme.ControlSize.heroIcon, height: AppTheme.ControlSize.heroIcon)
                         Image(systemName: "safari")
                             .font(.system(size: 28, weight: .regular))
                             .foregroundStyle(AppTheme.positiveText)
                     }
 
-                    VStack(spacing: 6) {
+                    VStack(spacing: AppTheme.Spacing.xxs) {
                         Text("网页入口")
                             .font(.title3.bold())
                             .foregroundStyle(AppTheme.primaryText)
@@ -40,38 +40,36 @@ struct SafariPortalView: View {
                             .font(.footnote)
                             .foregroundStyle(AppTheme.secondaryText)
                             .multilineTextAlignment(.center)
-                            .padding(.top, 2)
+                            .padding(.top, AppTheme.Spacing.xxs)
                     }
 
-                    VStack(spacing: 10) {
+                    VStack(spacing: AppTheme.Spacing.xs) {
                         Button {
                             isPresentingSafari = true
                         } label: {
                             Label("打开网页", systemImage: "safari")
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(AppTheme.primaryText)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 12)
-                                .background(AppTheme.softPillBackground, in: RoundedRectangle(cornerRadius: 12))
+                                .frame(maxWidth: .infinity, minHeight: AppTheme.ControlSize.touchTarget)
+                                .background(AppTheme.softPillBackground, in: RoundedRectangle(cornerRadius: AppTheme.Radius.md, style: .continuous))
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 12)
+                                    RoundedRectangle(cornerRadius: AppTheme.Radius.md, style: .continuous)
                                         .stroke(AppTheme.softPillBorder, lineWidth: 1)
                                 )
                         }
                         .buttonStyle(.plain)
 
-                        HStack(spacing: 10) {
+                        HStack(spacing: AppTheme.Spacing.xs) {
                             Button {
                                 copyPortalURL()
                             } label: {
                                 Label(copiedLink ? "已复制" : "复制链接", systemImage: copiedLink ? "checkmark" : "doc.on.doc")
                                     .font(.footnote.weight(.medium))
                                     .foregroundStyle(copiedLink ? AppTheme.positiveText : AppTheme.primaryText)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 10)
-                                    .background(AppTheme.unselectedFill, in: RoundedRectangle(cornerRadius: 12))
+                                    .frame(maxWidth: .infinity, minHeight: AppTheme.ControlSize.regular)
+                                    .background(AppTheme.unselectedFill, in: RoundedRectangle(cornerRadius: AppTheme.Radius.md, style: .continuous))
                                     .overlay(
-                                        RoundedRectangle(cornerRadius: 12)
+                                        RoundedRectangle(cornerRadius: AppTheme.Radius.md, style: .continuous)
                                             .stroke(AppTheme.cardBorder, lineWidth: 1)
                                     )
                             }
@@ -83,11 +81,10 @@ struct SafariPortalView: View {
                                 Label("Safari 打开", systemImage: "arrow.up.right.square")
                                     .font(.footnote.weight(.medium))
                                     .foregroundStyle(AppTheme.primaryText)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 10)
-                                    .background(AppTheme.unselectedFill, in: RoundedRectangle(cornerRadius: 12))
+                                    .frame(maxWidth: .infinity, minHeight: AppTheme.ControlSize.regular)
+                                    .background(AppTheme.unselectedFill, in: RoundedRectangle(cornerRadius: AppTheme.Radius.md, style: .continuous))
                                     .overlay(
-                                        RoundedRectangle(cornerRadius: 12)
+                                        RoundedRectangle(cornerRadius: AppTheme.Radius.md, style: .continuous)
                                             .stroke(AppTheme.cardBorder, lineWidth: 1)
                                     )
                             }
@@ -95,14 +92,14 @@ struct SafariPortalView: View {
                         }
                     }
                 }
-                .frame(maxWidth: .infinity)
-                .padding(20)
-                .background(AppTheme.cardBackground, in: RoundedRectangle(cornerRadius: 18))
+                .frame(maxWidth: AppTheme.Layout.narrowCardMaxWidth)
+                .padding(AppTheme.Spacing.lg)
+                .background(AppTheme.cardBackground, in: RoundedRectangle(cornerRadius: AppTheme.Radius.xl, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 18)
+                    RoundedRectangle(cornerRadius: AppTheme.Radius.xl, style: .continuous)
                         .stroke(AppTheme.cardBorder, lineWidth: 1)
                 )
-                .padding(.horizontal, 20)
+                .padding(.horizontal, AppTheme.Spacing.lg)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }

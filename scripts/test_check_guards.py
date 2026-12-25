@@ -120,6 +120,27 @@ enum AgentKeychainStore {
 }
 """,
     )
+    write_text(
+        root / "ios/WPA/Models/AppTheme.swift",
+        """import SwiftUI
+enum AppTheme {
+    enum Spacing { static let md: CGFloat = 16 }
+    enum Radius { static let lg: CGFloat = 16 }
+    enum ControlSize { static let touchTarget: CGFloat = 44 }
+    enum Layout { static let readableMaxWidth: CGFloat = 720 }
+}
+""",
+    )
+    css_tokens = "\n".join(f"  {tok}: 16px;" for tok in check_guards.REQUIRED_CSS_DESIGN_TOKENS)
+    write_text(
+        root / "server/pwa/assets/base_theme.css",
+        f":root {{\n{css_tokens}\n}}\n",
+    )
+    write_text(root / "DESIGN.md", "# WPA Design System\nSee [README](README.md).\n")
+    write_text(
+        root / ".agents/skills/wpa-frontend-design/SKILL.md",
+        "---\nname: wpa-frontend-design\ndescription: Design skill\n---\nRead [DESIGN.md](../../../DESIGN.md) and verify with ego-browser.\n",
+    )
     write_text(root / "AGENTS.md", "See [README](README.md).\n")
     write_text(root / "README.md", "# WPA\n")
 
@@ -249,6 +270,28 @@ class CheckGuardsTests(unittest.TestCase):
         write_text(self.root / "AGENTS.md", "Broken [doc](docs/does-not-exist.md).\n")
         errs = check_guards.check_markdown_links(self.root)
         self.assertTrue(any("[md-links]" in e for e in errs))
+
+    def test_catches_design_token_and_design_system_violations(self) -> None:
+        write_text(
+            self.root / "server/pwa/assets/bookshelf.css",
+            ".bad { font-size: 13px; border-radius: 11px; height: 38px; background: #f6f1e7; }\n",
+        )
+        write_text(
+            self.root / "server/pwa/pages.py",
+            'HTML = \'<div style="font-size:16px;padding:10px;">x</div>\'\n',
+        )
+        write_text(
+            self.root / "userscript/wpa-reader.user.js",
+            "styleEl.textContent = `.btn { border-radius: 9px; min-height: 34px; font-size: 13px; }`;\n",
+        )
+        errs = check_guards.check_design_system(self.root)
+        self.assertTrue(any("hardcoded font-size px" in e and "bookshelf.css" in e for e in errs))
+        self.assertTrue(any("hardcoded border-radius px" in e and "bookshelf.css" in e for e in errs))
+        self.assertTrue(any("hardcoded control height px" in e and "bookshelf.css" in e for e in errs))
+        self.assertTrue(any("legacy parchment color" in e and "bookshelf.css" in e for e in errs))
+        self.assertTrue(any("inline layout style attribute" in e and "pages.py" in e for e in errs))
+        self.assertTrue(any("missing 'const DESIGN_TOKENS'" in e for e in errs))
+        self.assertTrue(any("Shadow DOM CSS" in e for e in errs))
 
     def test_swift_lexer_handles_nested_comments_raw_strings_and_interpolation(self) -> None:
         sample = '''/* outer /* inner */ still comment */

@@ -152,8 +152,8 @@ def build_manifest_dict() -> dict:
         "scope": "/",
         "display": "standalone",
         "orientation": "portrait-primary",
-        "background_color": "#f6f1e7",
-        "theme_color": "#f6f1e7",
+        "background_color": "#f4fbfc",
+        "theme_color": "#f4fbfc",
         "icons": [
             {
                 "src": "/icon-192.png?v=2",

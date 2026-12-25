@@ -58,7 +58,7 @@ struct LearningView: View {
 
     private var channelBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+            HStack(spacing: AppTheme.Spacing.xs) {
                 ForEach(LearningChannel.allCases) { channel in
                     let isSelected = (selectedChannel == channel)
                     Button {
@@ -68,8 +68,8 @@ struct LearningView: View {
                     } label: {
                         Label(channel.title, systemImage: channel.systemImage)
                             .font(.subheadline.weight(isSelected ? .semibold : .medium))
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 7)
+                            .padding(.horizontal, AppTheme.Spacing.md)
+                            .frame(minHeight: AppTheme.ControlSize.compact)
                             .background(isSelected ? AppTheme.softPillBackground : AppTheme.cardBackground)
                             .foregroundStyle(isSelected ? AppTheme.primaryText : AppTheme.secondaryText)
                             .clipShape(Capsule())
@@ -81,8 +81,8 @@ struct LearningView: View {
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
+            .padding(.horizontal, AppTheme.Spacing.md)
+            .padding(.vertical, AppTheme.Spacing.xs)
         }
         .background(AppTheme.barGlassBackground.ignoresSafeArea(edges: .top))
     }

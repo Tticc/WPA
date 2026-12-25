@@ -677,13 +677,13 @@ def check_persistence_contracts(root: Path) -> list[str]:
 def check_markdown_links(root: Path) -> list[str]:
     errors: list[str] = []
     md_files: list[Path] = []
-    for name in ("AGENTS.md", "README.md"):
+    for name in ("AGENTS.md", "README.md", "DESIGN.md"):
         p = root / name
         if p.is_file():
             md_files.append(p)
-    docs_dir = root / "docs"
-    if docs_dir.is_dir():
-        md_files.extend(sorted(docs_dir.rglob("*.md")))
+    for extra_dir in (root / "docs", root / ".agents"):
+        if extra_dir.is_dir():
+            md_files.extend(sorted(extra_dir.rglob("*.md")))
 
     link_re = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
 
@@ -723,6 +723,173 @@ def check_markdown_links(root: Path) -> list[str]:
     return errors
 
 
+REQUIRED_CSS_DESIGN_TOKENS: tuple[str, ...] = (
+    "--space-2xs",
+    "--space-xs",
+    "--space-sm",
+    "--space-md",
+    "--space-lg",
+    "--space-xl",
+    "--space-2xl",
+    "--space-3xl",
+    "--radius-xs",
+    "--radius-sm",
+    "--radius-md",
+    "--radius-lg",
+    "--radius-xl",
+    "--radius-pill",
+    "--fs-display",
+    "--fs-title1",
+    "--fs-title2",
+    "--fs-headline",
+    "--fs-body",
+    "--fs-callout",
+    "--fs-caption",
+    "--fs-micro",
+    "--ctrl-sm",
+    "--ctrl-md",
+    "--ctrl-lg",
+    "--content-max",
+    "--card-narrow-max",
+)
+
+WEB_TOKEN_CONSUMER_FILES: tuple[str, ...] = (
+    "server/pwa/assets/bookshelf.css",
+    "server/pwa/assets/reader.css",
+    "server/pwa/pages.py",
+    "server/vocab_module.py",
+)
+
+WORKSPACE_SEA_SALT_ONLY_FILES: tuple[str, ...] = (
+    "server/pwa/assets/base_theme.css",
+    "server/pwa/assets/bookshelf.css",
+    "server/pwa/icons.py",
+    "server/vocab_module.py",
+)
+
+RAW_CSS_FONT_SIZE_PX_RE = re.compile(r"font-size\s*:\s*\d+(?:\.\d+)?px\b", re.IGNORECASE)
+RAW_CSS_RADIUS_PX_RE = re.compile(
+    r"border(?:-(?:top|bottom)-(?:left|right))?-radius\s*:\s*[^;\n}]*\b[1-9]\d*(?:\.\d+)?px\b",
+    re.IGNORECASE,
+)
+RAW_CSS_CONTROL_HEIGHT_PX_RE = re.compile(
+    r"(?<![-\w])(?:min-)?height\s*:\s*[1-9]\d+(?:\.\d+)?px\b",
+    re.IGNORECASE,
+)
+INLINE_LAYOUT_STYLE_RE = re.compile(
+    r'style\s*=\s*["\'][^"\']*\b(?:font-size|border-radius|padding|margin|gap)\s*:',
+    re.IGNORECASE,
+)
+LEGACY_PARCHMENT_WORKSPACE_RE = re.compile(r"#(?:f6f1e7|9a5b13)\b", re.IGNORECASE)
+
+
+def check_design_system(root: Path) -> list[str]:
+    errors: list[str] = []
+
+    design_md = root / "DESIGN.md"
+    if not design_md.is_file() or not design_md.read_text(encoding="utf-8").strip():
+        errors.append("[design-system] missing or empty root DESIGN.md")
+
+    skill_md = root / ".agents/skills/wpa-frontend-design/SKILL.md"
+    if not skill_md.is_file():
+        errors.append(
+            "[design-system] missing .agents/skills/wpa-frontend-design/SKILL.md"
+        )
+    else:
+        skill_text = skill_md.read_text(encoding="utf-8")
+        for marker in ("DESIGN.md", "ego-browser"):
+            if marker not in skill_text:
+                errors.append(
+                    f"[design-system] .agents/skills/wpa-frontend-design/SKILL.md must reference '{marker}'"
+                )
+
+    app_theme = root / "ios/WPA/Models/AppTheme.swift"
+    if not app_theme.is_file():
+        errors.append("[design-system] missing ios/WPA/Models/AppTheme.swift")
+    else:
+        theme_text = app_theme.read_text(encoding="utf-8")
+        for enum_name in ("enum Spacing", "enum Radius", "enum ControlSize", "enum Layout"):
+            if enum_name not in theme_text:
+                errors.append(
+                    f"[design-system] ios/WPA/Models/AppTheme.swift missing '{enum_name}' token namespace"
+                )
+
+    base_css = root / "server/pwa/assets/base_theme.css"
+    if not base_css.is_file():
+        errors.append("[design-system] missing server/pwa/assets/base_theme.css")
+    else:
+        base_text = base_css.read_text(encoding="utf-8")
+        for tok in REQUIRED_CSS_DESIGN_TOKENS:
+            if f"{tok}:" not in base_text:
+                errors.append(
+                    f"[design-system] server/pwa/assets/base_theme.css missing required token '{tok}'"
+                )
+
+    for rel in WORKSPACE_SEA_SALT_ONLY_FILES:
+        path = root / rel
+        if not path.is_file():
+            continue
+        for idx, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            m = LEGACY_PARCHMENT_WORKSPACE_RE.search(line)
+            if m:
+                errors.append(
+                    f"[design-tokens] {rel}:{idx}: legacy parchment color '{m.group(0)}' forbidden in Sea-Salt workspace surface"
+                )
+
+    for rel in WEB_TOKEN_CONSUMER_FILES:
+        path = root / rel
+        if not path.is_file():
+            continue
+        lines = path.read_text(encoding="utf-8").splitlines()
+        for idx, line in enumerate(lines, start=1):
+            if RAW_CSS_FONT_SIZE_PX_RE.search(line):
+                errors.append(
+                    f"[design-tokens] {rel}:{idx}: hardcoded font-size px forbidden (use var(--fs-*) token)"
+                )
+            if RAW_CSS_RADIUS_PX_RE.search(line):
+                errors.append(
+                    f"[design-tokens] {rel}:{idx}: hardcoded border-radius px forbidden (use var(--radius-*) token)"
+                )
+            if RAW_CSS_CONTROL_HEIGHT_PX_RE.search(line):
+                errors.append(
+                    f"[design-tokens] {rel}:{idx}: hardcoded control height px forbidden (use var(--ctrl-*) token)"
+                )
+            if rel.endswith(".py") and INLINE_LAYOUT_STYLE_RE.search(line):
+                errors.append(
+                    f"[design-tokens] {rel}:{idx}: inline layout style attribute forbidden (use token-backed CSS classes)"
+                )
+
+    userscript = root / "userscript/wpa-reader.user.js"
+    if userscript.is_file():
+        us_text = userscript.read_text(encoding="utf-8")
+        if "const DESIGN_TOKENS" not in us_text:
+            errors.append(
+                "[design-tokens] userscript/wpa-reader.user.js missing 'const DESIGN_TOKENS'"
+            )
+        m_style = re.search(
+            r"styleEl\.textContent\s*=\s*`(?P<css>[\s\S]*?)`;",
+            us_text,
+        )
+        if m_style:
+            start_line = us_text[: m_style.start("css")].count("\n") + 1
+            for offset, line in enumerate(m_style.group("css").splitlines()):
+                line_no = start_line + offset
+                if RAW_CSS_FONT_SIZE_PX_RE.search(line):
+                    errors.append(
+                        f"[design-tokens] userscript/wpa-reader.user.js:{line_no}: hardcoded font-size px in Shadow DOM CSS (use DESIGN_TOKENS)"
+                    )
+                if RAW_CSS_RADIUS_PX_RE.search(line):
+                    errors.append(
+                        f"[design-tokens] userscript/wpa-reader.user.js:{line_no}: hardcoded border-radius px in Shadow DOM CSS (use DESIGN_TOKENS)"
+                    )
+                if RAW_CSS_CONTROL_HEIGHT_PX_RE.search(line):
+                    errors.append(
+                        f"[design-tokens] userscript/wpa-reader.user.js:{line_no}: hardcoded control height px in Shadow DOM CSS (use DESIGN_TOKENS)"
+                    )
+
+    return errors
+
+
 def run_all_guards(root: Path) -> list[str]:
     errors: list[str] = []
     errors.extend(check_merge_conflicts(root))
@@ -731,6 +898,7 @@ def run_all_guards(root: Path) -> list[str]:
     errors.extend(check_json_files(root))
     errors.extend(check_swift_files(root))
     errors.extend(check_persistence_contracts(root))
+    errors.extend(check_design_system(root))
     errors.extend(check_markdown_links(root))
     return errors
 

@@ -24,8 +24,8 @@ PWA_META_COMMON = """<meta charset="utf-8">
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2">
 <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png?v=2">"""
 
-PWA_THEME_COLOR_AUTO = """<meta name="theme-color" content="#f6f1e7" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0f0f11" media="(prefers-color-scheme: dark)">"""
+PWA_THEME_COLOR_AUTO = """<meta name="theme-color" content="#f4fbfc" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0f171a" media="(prefers-color-scheme: dark)">"""
 
 BASE_THEME_CSS = _read_asset("base_theme.css")
 READER_STYLES = _read_asset("reader.css")

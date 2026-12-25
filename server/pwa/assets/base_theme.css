@@ -1,27 +1,158 @@
   :root {
-    --bg: #f6f1e7; --card: #fffdf8; --text: #2b241d; --muted: #7c6f5e;
-    --border: rgba(90,72,48,0.14); --accent: #9a5b13; --btn: #efe7d8;
+    --bg: #f4fbfc;
+    --bg-glow-1: rgba(139, 224, 230, 0.22);
+    --bg-glow-2: rgba(254, 240, 175, 0.26);
+    --card: rgba(255, 255, 255, 0.88);
+    --card-solid: #ffffff;
+    --surface-muted: #eef7f8;
+    --btn: #eaf5f7;
+    --bar-bg: rgba(250, 254, 254, 0.90);
+    --border: #ddf0f2;
+    --text: #111827;
+    --muted: #6b7280;
+    --badge-text: #374151;
+    --accent: #177e89;
+    --accent-fg: #ffffff;
+    --accent-soft: #e4f5f7;
+    --accent-border: rgba(31, 150, 166, 0.24);
+    --tint-teal: #5cbbc5;
+    --lemon-bg: #fef6d8;
+    --lemon-fg: #854d0e;
+    --success: #1c7c76;
+    --success-bg: rgba(28, 124, 118, 0.13);
+    --warning: #b45309;
+    --warning-bg: rgba(217, 119, 6, 0.13);
+    --danger: #c94a4a;
+    --shadow-card: 0 2px 12px rgba(17, 24, 39, 0.04);
+    --shadow-sheet: 0 -8px 28px rgba(17, 24, 39, 0.14);
+    --toast-bg: rgba(17, 24, 39, 0.90);
+
+    --space-2xs: 4px;
+    --space-xs: 8px;
+    --space-sm: 12px;
+    --space-md: 16px;
+    --space-lg: 20px;
+    --space-xl: 24px;
+    --space-2xl: 32px;
+    --space-3xl: 48px;
+
+    --radius-xs: 6px;
+    --radius-sm: 10px;
+    --radius-md: 12px;
+    --radius-lg: 16px;
+    --radius-xl: 20px;
+    --radius-pill: 999px;
+
+    --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", sans-serif;
+    --fs-display: 32px;
+    --fs-title1: 22px;
+    --fs-title2: 18px;
+    --fs-headline: 16px;
+    --fs-body: 15px;
+    --fs-callout: 14px;
+    --fs-caption: 12px;
+    --fs-micro: 11px;
+    --reader-fs: 19px;
+
+    --ctrl-sm: 36px;
+    --ctrl-md: 40px;
+    --ctrl-lg: 44px;
+    --content-max: 720px;
+    --card-narrow-max: 420px;
+    --page-gutter: var(--space-md);
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #0f0f11; --card: #1a1a1e; --text: #dcdce0; --muted: #8e8e93;
-      --border: rgba(255,255,255,0.12); --accent: #d48932; --btn: #26262b;
+      --bg: #0f171a;
+      --bg-glow-1: rgba(38, 107, 117, 0.22);
+      --bg-glow-2: rgba(38, 107, 117, 0.06);
+      --card: rgba(30, 40, 44, 0.90);
+      --card-solid: #182226;
+      --surface-muted: rgba(255, 255, 255, 0.06);
+      --btn: rgba(255, 255, 255, 0.08);
+      --bar-bg: rgba(20, 29, 33, 0.92);
+      --border: rgba(255, 255, 255, 0.11);
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+      --badge-text: #e5e7eb;
+      --accent: #4ecdc4;
+      --accent-fg: #072227;
+      --accent-soft: #1c3e44;
+      --accent-border: rgba(78, 205, 196, 0.32);
+      --tint-teal: #5cc2cc;
+      --lemon-bg: #3e3720;
+      --lemon-fg: #fde68a;
+      --success: #6ee7b7;
+      --success-bg: rgba(66, 185, 131, 0.18);
+      --warning: #fcd34d;
+      --warning-bg: rgba(251, 191, 36, 0.18);
+      --danger: #f87171;
+      --shadow-card: 0 4px 16px rgba(0, 0, 0, 0.24);
+      --shadow-sheet: 0 -8px 32px rgba(0, 0, 0, 0.36);
+      --toast-bg: rgba(15, 23, 26, 0.94);
+    }
+  }
+  @media (min-width: 768px) {
+    :root {
+      --page-gutter: var(--space-xl);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      transition-duration: 0.01ms !important;
+      animation-duration: 0.01ms !important;
     }
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { touch-action: manipulation; }
   body {
-    margin: 0; background: var(--bg); color: var(--text);
-    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
-    padding: calc(env(safe-area-inset-top, 0px) + 14px) calc(env(safe-area-inset-right, 0px) + 14px) calc(env(safe-area-inset-bottom, 0px) + 28px) calc(env(safe-area-inset-left, 0px) + 14px);
+    margin: 0;
+    background-color: var(--bg);
+    color: var(--text);
+    font-family: var(--font-sans);
+    font-size: var(--fs-body);
+    line-height: 1.55;
+    padding: calc(env(safe-area-inset-top, 0px) + var(--space-md)) calc(env(safe-area-inset-right, 0px) + var(--page-gutter)) calc(env(safe-area-inset-bottom, 0px) + var(--space-2xl)) calc(env(safe-area-inset-left, 0px) + var(--page-gutter));
     min-height: 100vh;
   }
-  .wrap { max-width: 720px; margin: 0 auto; }
-  .btn {
-    display: inline-flex; align-items: center; justify-content: center; min-height: 38px;
-    padding: 0 13px; border-radius: 10px; border: 1px solid var(--border);
-    background: var(--btn); color: var(--text); text-decoration: none; font-size: 14px; font-weight: 600; cursor: pointer;
+  body:not(.ncr-reader-active) {
+    background-image:
+      radial-gradient(340px circle at 16% 8%, var(--bg-glow-1), transparent 72%),
+      radial-gradient(300px circle at 86% 18%, var(--bg-glow-2), transparent 72%);
+    background-attachment: fixed;
   }
-  .btn.primary { background: var(--accent); color: #fff; border-color: transparent; }
+  .wrap { max-width: var(--content-max); margin: 0 auto; }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-height: var(--ctrl-md);
+    padding: 0 var(--space-sm);
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border);
+    background: var(--btn);
+    color: var(--text);
+    text-decoration: none;
+    font-family: inherit;
+    font-size: var(--fs-callout);
+    font-weight: 600;
+    line-height: 1.2;
+    cursor: pointer;
+    transition: opacity 0.16s ease, transform 0.12s ease;
+  }
+  .btn.primary { background: var(--accent); color: var(--accent-fg); border-color: transparent; }
   .btn.ghost { background: transparent; }
-  .btn.danger { color: #c94a4a; }
+  .btn.danger { color: var(--danger); }
+  .btn.disabled, .btn:disabled { opacity: 0.4; pointer-events: none; }
+  .icon-btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-height: var(--ctrl-sm);
+    padding: 0 var(--space-sm);
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--surface-muted);
+    color: var(--muted);
+    font-family: inherit;
+    font-size: var(--fs-caption);
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .icon-btn.danger { color: var(--danger); }

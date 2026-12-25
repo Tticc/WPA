@@ -15,6 +15,7 @@
 - **模块解耦与单点事实**：`ios/WPA/Agent/` 与 `AgentView.swift` 不得依赖阅读器/书架/翻译业务类型；重复 URL、Tab 索引等必须收敛到单一常量/枚举。
 - **代码体积棘轮**：大文件上限只减不增；触及预算时拆分子视图/子模块，不通过删注释或调高上限绕过。
 - **Swift 修改审慎度**：在 Windows 无法本地编译的前提下，修改 Swift 前必须核对全库调用点、类型签名与 `@MainActor` / `Sendable` 隔离；涉及 `Info.plist` / `ios/project.yml` 修改时同步核对 [check_guards.py](scripts/check_guards.py)。
+- **前端设计与视觉验收铁律**：每次新建或修改前端页面（`ios/WPA/**` 视图、`server/pwa/**`、`server/vocab_module.py`、`userscript/**`）前，**必须先读取 [DESIGN.md](DESIGN.md) 与 [wpa-frontend-design](.agents/skills/wpa-frontend-design/SKILL.md)**，只准使用统一 Design Tokens；完成后必须通过 `ego-browser` 实际渲染多视口截图，检查对齐、留白、视觉层级与移动端适配，发现问题自动修正。
 
 ## 3. 验证与诚实交付纪律
 1. **推送/汇报前必跑本地全量校验**（Windows + WSL）：

@@ -99,6 +99,43 @@ enum AppTheme {
 
     /// 阅读界面（ReaderView / TOCView / 双语阅读态）保留原护眼强调色 #B27E4C
     static let readerAccent = Color(red: 0.698, green: 0.494, blue: 0.298)
+
+    // MARK: - Apple HIG 统一 Design Tokens（参见根目录 DESIGN.md）
+
+    /// 4pt 原子网格 / 8pt 主节奏网格间距刻度
+    enum Spacing {
+        static let xxs: CGFloat = 4
+        static let xs: CGFloat = 8
+        static let sm: CGFloat = 12
+        static let md: CGFloat = 16
+        static let lg: CGFloat = 20
+        static let xl: CGFloat = 24
+        static let xxl: CGFloat = 32
+        static let xxxl: CGFloat = 48
+    }
+
+    /// 几何同心圆角刻度（R_outer ≈ R_inner + Padding）
+    enum Radius {
+        static let xs: CGFloat = 6
+        static let sm: CGFloat = 10
+        static let md: CGFloat = 12
+        static let lg: CGFloat = 16
+        static let xl: CGFloat = 20
+    }
+
+    /// Apple HIG 触控热区与控件标准尺寸刻度
+    enum ControlSize {
+        static let compact: CGFloat = 36
+        static let regular: CGFloat = 40
+        static let touchTarget: CGFloat = 44
+        static let heroIcon: CGFloat = 56
+    }
+
+    /// 可读行宽与聚焦容器上限（Readable Content Guides）
+    enum Layout {
+        static let readableMaxWidth: CGFloat = 720
+        static let narrowCardMaxWidth: CGFloat = 420
+    }
 }
 
 /// 海盐青柠极淡弥散背景

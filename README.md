@@ -11,6 +11,7 @@
 - [`userscript/`](userscript/wpa-reader.user.js)：iPhone Safari Userscripts 网文抓源与净读用户脚本。
 - [`scripts/`](scripts/check_guards.py)：跨端静态架构守卫与 iOS 模型测试。
 - [`docs/`](docs/agent-plan.md)：[Agent 架构与交互规则](docs/agent-plan.md)、[Bark 通知接入指南](docs/bark_push_guide.md)。
+- [`DESIGN.md`](DESIGN.md)：基于 Apple HIG 的三端统一设计规范、Design Tokens 与 [.agents/skills/wpa-frontend-design](.agents/skills/wpa-frontend-design/SKILL.md) 视觉走查闭环技能。
 
 ---
 

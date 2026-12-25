@@ -792,108 +792,110 @@ def render_vocab_html(
 <html lang="zh-CN">
 <head>
 {pwa_meta_common}
-<meta name="theme-color" id="ncr-theme-color" content="#f6f1e7">
+<meta name="theme-color" id="ncr-theme-color" content="#f4fbfc">
 {pwa_theme_color_auto}
 <title>四六级每日单词 - WPA</title>
 <style>
 {base_theme_css}
-  header {{ display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }}
-  .head-left {{ display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }}
-  h1 {{ font-size: 20px; margin: 0; }}
+  .topbar {{ display: flex; justify-content: space-between; align-items: center; gap: var(--space-xs); margin-bottom: var(--space-sm); }}
+  .title-row {{ display: flex; justify-content: space-between; align-items: center; gap: var(--space-xs); margin-bottom: var(--space-md); flex-wrap: wrap; }}
+  h1 {{ font-size: var(--fs-title1); line-height: 1.3; font-weight: 700; margin: 0; }}
   .stat-pill {{
-    font-size: 12px; padding: 3px 9px; border-radius: 999px;
-    background: var(--btn); color: var(--muted); font-weight: 600;
+    display: inline-flex; align-items: center;
+    font-size: var(--fs-caption); padding: var(--space-2xs) var(--space-sm); border-radius: var(--radius-pill);
+    background: var(--accent-soft); border: 1px solid var(--accent-border); color: var(--badge-text); font-weight: 600;
   }}
   .word-card {{
-    background: var(--card); border: 1px solid var(--border); border-radius: 16px;
-    padding: 18px 16px; margin-bottom: 14px; box-shadow: 0 2px 12px rgba(0,0,0,0.03);
+    background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg);
+    padding: var(--space-lg) var(--space-md); margin-bottom: var(--space-md); box-shadow: var(--shadow-card);
+    -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
   }}
-  .word-meta {{ display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }}
-  .badges {{ display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }}
-  .badge {{ font-size: 12px; padding: 2px 8px; border-radius: 6px; background: var(--btn); color: var(--muted); font-weight: 600; }}
-  .badge.seq {{ background: var(--accent); color: #fff; }}
-  .badge.mastered {{ background: rgba(34, 139, 82, 0.16); color: #1b6b3a; }}
-  @media (prefers-color-scheme: dark) {{
-    .badge.mastered {{ background: rgba(66, 185, 131, 0.2); color: #6ee7b7; }}
-  }}
-  .word-text {{ font-size: 32px; font-weight: 800; letter-spacing: 0.3px; margin: 2px 0 6px; word-break: break-word; }}
-  .phonetic-row {{ display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }}
-  .phonetic-txt {{ font-size: 15px; color: var(--muted); font-family: "Lucida Sans Unicode", "Arial Unicode MS", -apple-system, sans-serif; }}
-  .meaning-box {{ border-top: 1px solid var(--border); padding-top: 12px; margin-top: 8px; }}
-  .meaning-item {{ font-size: 16px; line-height: 1.65; margin-bottom: 4px; }}
-  .pos-tag {{ font-weight: 700; color: var(--accent); margin-right: 6px; }}
+  .word-meta {{ display: flex; justify-content: space-between; align-items: center; gap: var(--space-xs); flex-wrap: wrap; margin-bottom: var(--space-sm); }}
+  .badges {{ display: flex; gap: var(--space-2xs); align-items: center; flex-wrap: wrap; }}
+  .badge {{ font-size: var(--fs-caption); padding: 2px var(--space-xs); border-radius: var(--radius-xs); background: var(--surface-muted); color: var(--badge-text); font-weight: 600; }}
+  .badge.seq {{ background: var(--accent); color: var(--accent-fg); }}
+  .badge.mastered {{ background: var(--success-bg); color: var(--success); }}
+  .word-text {{ font-size: var(--fs-display); font-weight: 800; line-height: 1.2; letter-spacing: 0.3px; margin: var(--space-2xs) 0 var(--space-xs); word-break: break-word; }}
+  .phonetic-row {{ display: flex; align-items: center; gap: var(--space-xs); flex-wrap: wrap; margin-bottom: var(--space-md); }}
+  .phonetic-txt {{ font-size: var(--fs-body); color: var(--muted); font-family: "Lucida Sans Unicode", "Arial Unicode MS", -apple-system, sans-serif; }}
+  .meaning-box {{ border-top: 1px solid var(--border); padding-top: var(--space-sm); margin-top: var(--space-xs); }}
+  .meaning-item {{ font-size: var(--fs-headline); line-height: 1.65; margin-bottom: var(--space-2xs); }}
+  .pos-tag {{ font-weight: 700; color: var(--accent); margin-right: var(--space-xs); }}
   .example-box {{
-    margin-top: 12px; padding: 11px 12px; border-radius: 11px;
-    background: var(--bg); border: 1px solid var(--border);
+    margin-top: var(--space-sm); padding: var(--space-sm); border-radius: var(--radius-sm);
+    background: var(--surface-muted); border: 1px solid var(--border);
   }}
-  .ex-en {{ font-size: 15px; line-height: 1.55; margin-bottom: 5px; font-weight: 500; }}
-  .ex-zh {{ font-size: 14px; line-height: 1.5; color: var(--muted); }}
+  .ex-en {{ font-size: var(--fs-body); line-height: 1.55; margin-bottom: var(--space-2xs); font-weight: 500; }}
+  .ex-zh {{ font-size: var(--fs-callout); line-height: 1.5; color: var(--muted); }}
   .reveal-mask {{
-    margin-top: 12px; padding: 20px 14px; border-radius: 12px; text-align: center;
-    background: var(--bg); border: 1px dashed var(--border);
+    margin-top: var(--space-sm); padding: var(--space-lg) var(--space-md); border-radius: var(--radius-md); text-align: center;
+    background: var(--surface-muted); border: 1px dashed var(--border);
   }}
-  .card-ops {{ display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }}
+  .reveal-hint {{ font-size: var(--fs-callout); color: var(--muted); margin-bottom: var(--space-sm); }}
+  .card-ops {{ display: flex; gap: var(--space-xs); flex-wrap: wrap; margin-top: var(--space-md); padding-top: var(--space-sm); border-top: 1px solid var(--border); }}
+  .card-ops.compact {{ margin-top: var(--space-sm); padding-top: var(--space-sm); }}
+  .card-ops.centered {{ justify-content: center; }}
   .panel {{
-    background: var(--card); border: 1px solid var(--border); border-radius: 14px;
-    padding: 14px 15px; margin-bottom: 14px;
+    background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg);
+    padding: var(--space-md); margin-bottom: var(--space-md); box-shadow: var(--shadow-card);
+    -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
   }}
-  .panel-head {{ display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }}
-  .panel-title {{ font-size: 15px; font-weight: 700; }}
-  .filter-row {{ display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }}
+  .panel-head {{ display: flex; justify-content: space-between; align-items: center; gap: var(--space-xs); flex-wrap: wrap; margin-bottom: var(--space-sm); }}
+  .panel-actions {{ display: flex; gap: var(--space-xs); flex-wrap: wrap; }}
+  .panel-title {{ font-size: var(--fs-headline); font-weight: 700; }}
+  .filter-row {{ display: flex; gap: var(--space-xs); flex-wrap: wrap; margin-bottom: var(--space-sm); }}
   input[type="search"] {{
-    flex: 1; min-width: 150px; height: 38px; padding: 0 11px; border-radius: 10px;
-    border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 14px;
+    flex: 1; min-width: 150px; height: var(--ctrl-md); padding: 0 var(--space-sm); border-radius: var(--radius-md);
+    border: 1px solid var(--border); background: var(--surface-muted); color: var(--text); font-family: inherit; font-size: var(--fs-body);
   }}
-  .word-list {{ display: flex; flex-direction: column; gap: 8px; }}
+  .word-list {{ display: flex; flex-direction: column; gap: var(--space-xs); }}
   .word-item {{
-    border-radius: 11px; background: var(--bg);
+    border-radius: var(--radius-sm); background: var(--surface-muted);
     border: 1px solid var(--border); overflow: hidden;
   }}
   .word-item.expanded {{ border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }}
   .word-row {{
-    display: flex; align-items: center; justify-content: space-between; gap: 10px;
-    padding: 10px 12px; background: transparent;
-    border: none; cursor: pointer; text-align: left; width: 100%; color: var(--text);
+    display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm);
+    min-height: var(--ctrl-lg); padding: var(--space-sm); background: transparent;
+    border: none; cursor: pointer; text-align: left; width: 100%; color: var(--text); font-family: inherit;
   }}
-  .wr-right {{ display: flex; align-items: center; gap: 6px; flex-shrink: 0; }}
-  .wr-arrow {{ font-size: 12px; color: var(--muted); transition: transform 0.16s ease; }}
+  .wr-right {{ display: flex; align-items: center; gap: var(--space-xs); flex-shrink: 0; }}
+  .wr-arrow {{ font-size: var(--fs-caption); color: var(--muted); transition: transform 0.16s ease; }}
   .word-item.expanded .wr-arrow {{ transform: rotate(90deg); color: var(--accent); }}
   .word-detail {{
-    padding: 10px 12px 12px; border-top: 1px solid var(--border);
+    padding: var(--space-sm); border-top: 1px solid var(--border);
     background: var(--card);
   }}
-  .wd-phone-row {{ display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }}
-  .wd-ops {{ display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-top: 10px; }}
-  .wd-meta {{ font-size: 12px; color: var(--muted); }}
+  .wd-phone-row {{ display: flex; align-items: center; gap: var(--space-xs); flex-wrap: wrap; margin-bottom: var(--space-xs); }}
+  .wd-ops {{ display: flex; align-items: center; justify-content: space-between; gap: var(--space-xs); flex-wrap: wrap; margin-top: var(--space-sm); }}
+  .wd-meta {{ font-size: var(--fs-caption); color: var(--muted); }}
   .wr-main {{ min-width: 0; flex: 1; }}
-  .wr-top {{ display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }}
-  .wr-seq {{ font-size: 12px; font-weight: 700; color: var(--accent); }}
-  .wr-word {{ font-size: 16px; font-weight: 700; }}
-  .wr-phone {{ font-size: 12px; color: var(--muted); }}
-  .wr-sum {{ font-size: 13px; color: var(--muted); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
-  .pager {{ display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 12px; flex-wrap: wrap; }}
-  .pager-info {{ font-size: 13px; color: var(--muted); }}
-  .sched-info {{ font-size: 13px; color: var(--muted); line-height: 1.6; }}
+  .wr-top {{ display: flex; align-items: center; gap: var(--space-xs); flex-wrap: wrap; }}
+  .wr-seq {{ font-size: var(--fs-caption); font-weight: 700; color: var(--accent); }}
+  .wr-word {{ font-size: var(--fs-headline); font-weight: 700; }}
+  .wr-phone {{ font-size: var(--fs-caption); color: var(--muted); }}
+  .wr-sum {{ font-size: var(--fs-callout); color: var(--muted); margin-top: var(--space-2xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
+  .pager {{ display: flex; justify-content: space-between; align-items: center; gap: var(--space-xs); margin-top: var(--space-sm); flex-wrap: wrap; }}
+  .pager-info {{ font-size: var(--fs-callout); color: var(--muted); }}
+  .sched-info {{ font-size: var(--fs-callout); color: var(--muted); line-height: 1.6; }}
   .vocab-toast {{
-    margin-top: 10px; font-size: 12px; color: var(--muted); line-height: 1.5;
-    padding: 8px 10px; border-radius: 9px; background: var(--bg); border: 1px solid var(--border);
+    margin-top: var(--space-sm); font-size: var(--fs-caption); color: var(--muted); line-height: 1.5;
+    padding: var(--space-xs) var(--space-sm); border-radius: var(--radius-sm); background: var(--surface-muted); border: 1px solid var(--border);
     display: none; word-break: break-all;
   }}
   .vocab-toast.show {{ display: block; }}
-  .empty-state {{ text-align: center; padding: 26px 14px; color: var(--muted); font-size: 14px; line-height: 1.7; }}
+  .empty-state {{ text-align: center; padding: var(--space-xl) var(--space-md); color: var(--muted); font-size: var(--fs-callout); line-height: 1.7; }}
 </style>
 </head>
 <body>
   <div class="wrap">
-    <header>
-      <div class="head-left">
-        <a class="btn" href="/?home=1" data-go-home="1">← 书架</a>
-        <h1>四六级单词</h1>
-      </div>
-      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-        <span class="stat-pill" id="v-stat-pill">已学 {stats['learned_count']} / {stats['total_words']}</span>
-        <button type="button" class="btn" id="v-refresh-btn" title="刷新页面">↻</button>
-      </div>
+    <div class="topbar">
+      <a class="btn" href="/?home=1" data-go-home="1">← 返回书架</a>
+      <button type="button" class="btn" id="v-refresh-btn" title="刷新页面">↻ 刷新</button>
+    </div>
+    <header class="title-row">
+      <h1>四六级单词</h1>
+      <span class="stat-pill" id="v-stat-pill">已学 {stats['learned_count']} / {stats['total_words']}</span>
     </header>
 
     <section class="word-card" id="v-word-card">
@@ -903,7 +905,7 @@ def render_vocab_html(
     <section class="panel">
       <div class="panel-head">
         <div class="panel-title">学习顺序列表（1~10 分页）</div>
-        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <div class="panel-actions">
           <button type="button" class="btn" id="v-order-btn">正序 1→N</button>
           <button type="button" class="btn" id="v-filter-btn">全部</button>
         </div>
@@ -928,7 +930,7 @@ def render_vocab_html(
       <div class="sched-info">
         每次准点下发 2 条独立通知：<strong>1 条新词</strong>（含音标、词性、释义与例句）+ <strong>1 条随机复习词</strong>（仅显示单词与音标）。
       </div>
-      <div class="card-ops" style="margin-top:10px;padding-top:10px;">
+      <div class="card-ops compact">
         <button type="button" class="btn primary" id="v-push-now-btn">立即发一次早晚测试推送</button>
       </div>
       <div class="vocab-toast" id="v-push-log"></div>
@@ -1056,7 +1058,7 @@ window.__VOCAB_INIT__ = {init_json};
     if (!w) {{
       elCardBody.innerHTML =
         '<div class="empty-state">还没有推送记录。<br>你可以等待早 08:00 / 晚 18:00 自动推送，或点击下方「抽一个新词」立即开始学习。</div>' +
-        '<div class="card-ops" style="justify-content:center;"><button type="button" class="btn primary" id="v-draw-btn">抽一个新词</button></div>';
+        '<div class="card-ops centered"><button type="button" class="btn primary" id="v-draw-btn">抽一个新词</button></div>';
       return;
     }}
 
@@ -1064,9 +1066,10 @@ window.__VOCAB_INIT__ = {init_json};
     var detailInner = buildMeaningsAndExampleHtml(w);
 
     var bodySection = state.reviewMasked
-      ? '<div class="reveal-mask"><div style="font-size:14px;color:var(--muted);margin-bottom:10px;">复习回忆模式：先想想它的词义与用法</div><button type="button" class="btn primary" id="v-reveal-btn">显示释义与例句</button></div>'
+      ? '<div class="reveal-mask"><div class="reveal-hint">复习回忆模式：先想想它的词义与用法</div><button type="button" class="btn primary" id="v-reveal-btn">显示释义与例句</button></div>'
       : '<div class="meaning-box">' + detailInner + '</div>';
 
+    var drawBtnCls = state.reviewMasked ? 'btn' : 'btn primary';
     elCardBody.innerHTML =
       '<div class="word-meta">' +
         '<div class="badges">' +
@@ -1079,12 +1082,12 @@ window.__VOCAB_INIT__ = {init_json};
       '<div class="word-text">' + esc(w.word) + '</div>' +
       '<div class="phonetic-row">' +
         '<span class="phonetic-txt">' + esc(phoneStr) + '</span>' +
-        '<button type="button" class="btn" id="v-speak-word">🔊 读单词</button>' +
-        (w.example_en ? '<button type="button" class="btn ghost" id="v-speak-ex">🔊 读例句</button>' : '') +
+        '<button type="button" class="btn" id="v-speak-word">▸ 读单词</button>' +
+        (w.example_en ? '<button type="button" class="btn ghost" id="v-speak-ex">▸ 读例句</button>' : '') +
       '</div>' +
       bodySection +
       '<div class="card-ops">' +
-        '<button type="button" class="btn primary" id="v-draw-btn">抽下一个新词</button>' +
+        '<button type="button" class="' + drawBtnCls + '" id="v-draw-btn">抽下一个新词</button>' +
         '<button type="button" class="btn" id="v-master-btn">' + (w.mastered ? '取消已掌握' : '标记已掌握') + '</button>' +
       '</div>';
   }}
@@ -1105,8 +1108,8 @@ window.__VOCAB_INIT__ = {init_json};
           detailHtml = '<div class="word-detail">' +
             '<div class="wd-phone-row">' +
               '<span class="phonetic-txt">' + esc(pStr) + '</span>' +
-              '<button type="button" class="btn" data-list-speak="' + esc(it.learn_seq) + '">🔊 读单词</button>' +
-              (it.example_en ? '<button type="button" class="btn ghost" data-list-speak-ex="' + esc(it.learn_seq) + '">🔊 读例句</button>' : '') +
+              '<button type="button" class="btn" data-list-speak="' + esc(it.learn_seq) + '">▸ 读单词</button>' +
+              (it.example_en ? '<button type="button" class="btn ghost" data-list-speak-ex="' + esc(it.learn_seq) + '">▸ 读例句</button>' : '') +
             '</div>' +
             buildMeaningsAndExampleHtml(it) +
             '<div class="wd-ops">' +
