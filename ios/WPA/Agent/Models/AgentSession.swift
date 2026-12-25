@@ -45,9 +45,17 @@ struct AgentSessionSummary: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
+enum AgentSessionTitleSource: String, Codable, Equatable, Sendable {
+    case `default`
+    case fallback
+    case generated
+    case user
+}
+
 struct AgentSession: Identifiable, Codable, Equatable, Sendable {
     let id: String
     var title: String
+    var titleSource: AgentSessionTitleSource
     let createdAt: TimeInterval
     var updatedAt: TimeInterval
     var messages: [AgentMessage]
@@ -79,10 +87,12 @@ struct AgentSession: Identifiable, Codable, Equatable, Sendable {
         systemPromptId: String = AgentSystemPromptTemplate.generalId,
         systemPromptName: String = "通用助手",
         systemPromptText: String = AgentConfig.defaultSystemPrompt,
-        includeRuntimeContext: Bool = true
+        includeRuntimeContext: Bool = true,
+        titleSource: AgentSessionTitleSource? = nil
     ) {
         self.id = id
         self.title = title
+        self.titleSource = titleSource ?? (title == "新对话" ? .default : .user)
         self.createdAt = createdAt
         self.updatedAt = updatedAt
         self.messages = messages
@@ -97,6 +107,11 @@ struct AgentSession: Identifiable, Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
         title = try c.decodeIfPresent(String.self, forKey: .title) ?? "新对话"
+        if let decodedSource = try c.decodeIfPresent(AgentSessionTitleSource.self, forKey: .titleSource) {
+            titleSource = decodedSource
+        } else {
+            titleSource = (title == "新对话") ? .default : .user
+        }
         createdAt = try c.decodeIfPresent(TimeInterval.self, forKey: .createdAt) ?? Date().timeIntervalSince1970
         updatedAt = try c.decodeIfPresent(TimeInterval.self, forKey: .updatedAt) ?? createdAt
         messages = try c.decodeIfPresent([AgentMessage].self, forKey: .messages) ?? []

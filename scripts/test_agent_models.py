@@ -82,3 +82,76 @@ class AgentModelTests(unittest.TestCase):
         self.assertNotIn('reasoning_content', primary['messages'][0])
         self.assertEqual(fallback['messages'][0]['reasoning_content'], 'history')
         self.assertEqual(fallback['messages'][0]['tool_calls'][0]['id'], 'call')
+
+    @unittest.skipUnless(shutil.which('swift'), 'Swift interpreter unavailable')
+    def test_title_auxiliary_and_persistence(self):
+        sources = [*sorted((AGENT / 'Models').glob('*.swift')),
+                   AGENT / 'Storage/AgentConfigStore.swift', AGENT / 'Storage/AgentSessionStore.swift',
+                   AGENT / 'Runtime/AgentTool.swift', AGENT / 'Runtime/AgentTitleGenerator.swift',
+                   AGENT / 'Runtime/AgentLLMErrorParser.swift', AGENT / 'Runtime/AgentLLMClient.swift',
+                   HERE / 'agent_title_persistence_tests.swift']
+        keychain_stub = (
+            '@MainActor enum AgentKeychainStore {\n'
+            '    static func read(account: String) -> String { "" }\n'
+            '    static func save(_ value: String, account: String) {}\n'
+            '}\n'
+        )
+        program = keychain_stub + '\n'.join(p.read_text(encoding='utf-8') for p in sources)
+        program = program.replace('import SwiftUI', '').replace(': ObservableObject', '').replace('@Published ', '')
+        program = program.replace('import UIKit', '').replace('UIApplication.willEnterForegroundNotification',
+                                                             'Notification.Name("foreground")')
+        program = program.replace('await session.reset()', 'session.reset {}')
+        start = program.index('        let (bytes, resp) = try await session.bytes')
+        end = program.index('    private func parseNonStreamingResponse', start)
+        program = program[:start] + '        fatalError("unexpected SSE")\n    }\n' + program[end:]
+        requests = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def reply(self, status, obj):
+                self.send_response(status)
+                self.send_header('Content-Type', 'application/json')
+                self.end_headers()
+                self.wfile.write(json.dumps(obj).encode())
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                requests.append((self.path, body))
+                model = body.get('model')
+                if model == 'aux-no-max-tokens' and 'max_tokens' in body:
+                    self.reply(400, {'error': {'code': 'unsupported_parameter', 'message': 'unsupported max_tokens'}})
+                elif model == 'aux-no-max-tokens':
+                    self.reply(200, {'choices': [{'message': {'content': 'ok-after-downgrade'}}]})
+                elif model == 'aux-chat':
+                    self.reply(200, {'model': 'aux-chat', 'choices': [{'message': {'content': 'ok-routed'}}]})
+                else:
+                    self.reply(200, {'choices': [{'message': {'content': 'ok-title'}}]})
+
+            def log_message(self, format, *args):
+                return
+
+        with HTTPServer(('127.0.0.1', 0), Handler) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                program = program.replace('TEST_PORT', str(server.server_port))
+                subprocess.run(['swift', '-swift-version', '5', '-'], input=program.encode(), check=True, timeout=90)
+            finally:
+                server.shutdown()
+                thread.join()
+
+        self.assertEqual(len(requests), 5)
+        self.assertTrue(all(path == '/v1/chat/completions' for path, _ in requests))
+        r_normal, r_routed, r_solo_reason, r_dg1, r_dg2 = [body for _, body in requests]
+        self.assertEqual(r_normal['model'], 'aux-normal')
+        self.assertFalse(r_normal['stream'])
+        self.assertNotIn('thinking', r_normal)
+        self.assertNotIn('tools', r_normal)
+        self.assertEqual(r_normal['max_tokens'], 64)
+        self.assertEqual(r_routed['model'], 'aux-chat')
+        self.assertEqual(r_routed['max_tokens'], 64)
+        self.assertEqual(r_solo_reason['model'], 'deepseek-reasoner')
+        self.assertEqual(r_solo_reason['max_tokens'], 256)
+        self.assertNotIn('temperature', r_solo_reason)
+        self.assertNotIn('thinking', r_solo_reason)
+        self.assertIn('max_tokens', r_dg1)
+        self.assertNotIn('max_tokens', r_dg2)

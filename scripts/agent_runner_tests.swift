@@ -10,13 +10,57 @@ struct UIApplication {
 
 @MainActor final class AgentSessionStore {
     var currentSession = AgentSession()
+    var savedSessions: [String: AgentSession] = [:]
+    var onTitleInvalidated: (@MainActor (String?) -> Void)?
     var saveFails = false
     func commitCompression(_ candidate: AgentSession) throws {
         if saveFails { throw URLError(.cannotWriteToFile) }
         currentSession = candidate
+        savedSessions[candidate.id] = candidate
     }
-    func deriveTitleIfNeeded(from text: String) {}
-    func saveCurrentSession() {}
+    func deriveTitleIfNeeded(from text: String) {
+        guard currentSession.titleSource == .default && currentSession.title == "新对话" else { return }
+        let singleLine = text.replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !singleLine.isEmpty else { return }
+        currentSession.title = singleLine.count > 18 ? String(singleLine.prefix(18)) + "…" : singleLine
+        currentSession.titleSource = .fallback
+    }
+    func renameSession(id: String, title: String) {
+        let cleaned = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
+        if id == currentSession.id {
+            currentSession.title = cleaned
+            currentSession.titleSource = .user
+            savedSessions[id] = currentSession
+        } else if var target = savedSessions[id] {
+            target.title = cleaned
+            target.titleSource = .user
+            savedSessions[id] = target
+        }
+        onTitleInvalidated?(id)
+    }
+    @discardableResult
+    func applyGeneratedTitle(_ rawTitle: String, for sessionId: String) -> Bool {
+        let cleaned = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty, cleaned != "新对话" else { return false }
+        if sessionId == currentSession.id {
+            guard currentSession.titleSource == .default || currentSession.titleSource == .fallback else { return false }
+            currentSession.title = cleaned
+            currentSession.titleSource = .generated
+            savedSessions[sessionId] = currentSession
+            return true
+        }
+        guard var target = savedSessions[sessionId],
+              target.titleSource == .default || target.titleSource == .fallback else { return false }
+        target.title = cleaned
+        target.titleSource = .generated
+        savedSessions[sessionId] = target
+        return true
+    }
+    func saveCurrentSession() {
+        savedSessions[currentSession.id] = currentSession
+    }
 }
 
 @MainActor final class AgentConfigStore {
@@ -117,7 +161,23 @@ struct AgentLLMClient {
     @MainActor static var summaryInputs: [String] = []
     @MainActor static var window = Int.max
     @MainActor static var failAt: Int?
+    @MainActor static var titleHandler: (@MainActor ([AgentMessage], String, AgentConfig) async throws -> String)?
     static let digest = #"{"goal":["compact-result"],"constraints":[],"facts":["iOS 17.0"],"decisions":[],"completed":[],"pending":[]}"#
+
+    @MainActor func completeAuxiliary(
+        messages: [AgentMessage],
+        systemPrompt: String,
+        config: AgentConfig,
+        apiKey: String,
+        timeout: TimeInterval = 12,
+        maxAttempts: Int = 1
+    ) async throws -> Reply {
+        guard let handler = Self.titleHandler else {
+            return Reply(content: "", toolCalls: [])
+        }
+        let text = try await handler(messages, systemPrompt, config)
+        return Reply(content: text, toolCalls: [])
+    }
 
     @MainActor func complete(messages: [AgentMessage], systemPrompt: String, config: AgentConfig,
         apiKey: String, toolsSnapshot: AgentToolRegistrySnapshot,

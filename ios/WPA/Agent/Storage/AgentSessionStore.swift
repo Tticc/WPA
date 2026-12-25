@@ -2,7 +2,7 @@ import Foundation
 
 private extension AgentSession {
     var isEmptyPlaceholder: Bool {
-        title == "新对话" && messages.isEmpty && queuedMessages.isEmpty &&
+        titleSource == .default && title == "新对话" && messages.isEmpty && queuedMessages.isEmpty &&
             compactedSummary?.isEmpty != false && compactedThroughID == nil && compactionCount == 0
     }
 }
@@ -19,6 +19,7 @@ final class AgentSessionStore: ObservableObject {
     private let decoder = JSONDecoder()
 
     private(set) var placeholderID: String?
+    var onTitleInvalidated: (@MainActor (String?) -> Void)?
 
     var listedSessions: [AgentSessionSummary] {
         guard let id = placeholderID, let index = summaries.firstIndex(where: { $0.id == id }),
@@ -103,19 +104,26 @@ final class AgentSessionStore: ObservableObject {
 
         if id == currentSession.id {
             currentSession.title = cleaned
+            let isResetToDefaultEmpty = cleaned == "新对话" && currentSession.messages.isEmpty && currentSession.queuedMessages.isEmpty
+            currentSession.titleSource = isResetToDefaultEmpty ? .default : .user
             currentSession.updatedAt = Date().timeIntervalSince1970
             saveCurrentSession()
+            onTitleInvalidated?(id)
             return
         }
 
         if var target = Self.loadSession(id: id, from: sessionsDir, decoder: decoder) {
             target.title = cleaned
+            let isResetToDefaultEmpty = cleaned == "新对话" && target.messages.isEmpty && target.queuedMessages.isEmpty
+            target.titleSource = isResetToDefaultEmpty ? .default : .user
             target.updatedAt = Date().timeIntervalSince1970
             save(target)
+            onTitleInvalidated?(id)
         }
     }
 
     func deleteSession(id: String) {
+        onTitleInvalidated?(id)
         if placeholderID == id { placeholderID = nil }
         summaries.removeAll { $0.id == id }
         try? fm.removeItem(at: sessionFileURL(id: id))
@@ -132,6 +140,7 @@ final class AgentSessionStore: ObservableObject {
     }
 
     func clearAllSessions(using template: AgentSystemPromptTemplate? = nil) {
+        onTitleInvalidated?(nil)
         try? fm.removeItem(at: sessionsDir)
         try? fm.createDirectory(at: sessionsDir, withIntermediateDirectories: true)
         var fresh = AgentSession()
@@ -178,7 +187,7 @@ final class AgentSessionStore: ObservableObject {
     }
 
     func deriveTitleIfNeeded(from userText: String) {
-        guard currentSession.title == "新对话" else { return }
+        guard currentSession.titleSource == .default && currentSession.title == "新对话" else { return }
         let singleLine = userText
             .replacingOccurrences(of: "\n", with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -188,6 +197,34 @@ final class AgentSessionStore: ObservableObject {
         } else {
             currentSession.title = singleLine
         }
+        currentSession.titleSource = .fallback
+    }
+
+    @discardableResult
+    func applyGeneratedTitle(_ rawTitle: String, for sessionId: String) -> Bool {
+        let cleaned = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty, cleaned != "新对话" else { return false }
+
+        if sessionId == currentSession.id {
+            guard currentSession.titleSource == .default || currentSession.titleSource == .fallback else {
+                return false
+            }
+            currentSession.title = cleaned
+            currentSession.titleSource = .generated
+            save(currentSession)
+            return true
+        }
+
+        guard summaries.contains(where: { $0.id == sessionId }),
+              var target = Self.loadSession(id: sessionId, from: sessionsDir, decoder: decoder),
+              target.id == sessionId,
+              target.titleSource == .default || target.titleSource == .fallback else {
+            return false
+        }
+        target.title = cleaned
+        target.titleSource = .generated
+        save(target)
+        return true
     }
 
     func storageSizeText() -> String {

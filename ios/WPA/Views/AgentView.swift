@@ -147,6 +147,8 @@ struct AgentView: View {
             .onAppear {
                 runner.bindSession(sessionStore.currentSession.id)
                 runner.syncTools(with: configStore)
+                let currentRunner = runner
+                sessionStore.onTitleInvalidated = { [weak currentRunner] id in currentRunner?.cancelTitleGeneration(for: id) }
             }
             .onDisappear {
                 voiceInput.stopIfNeeded(keepTranscript: true)

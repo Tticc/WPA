@@ -83,6 +83,8 @@ ios/WPA/
 │   │   ├── AgentContextCompactor.swift   # 输入预算、用量校准与完整回合切分
 │   │   ├── AgentHistorySummary.swift     # 结构化摘要、分块和合并校验
 │   │   ├── AgentRunner+Context.swift     # 会话压缩与保存
+│   │   ├── AgentRunner+Title.swift       # 会话标题后台生成与竞态取消
+│   │   ├── AgentTitleGenerator.swift     # 标题路由、输入裁剪、Prompt 与输出清洗
 │   │   ├── AgentLLMClient.swift          # OpenAI Chat Completions 兼容客户端（SSE + 重试 + Fallback）
 │   │   ├── AgentRunner.swift             # 核心循环状态机（@MainActor）
 │   │   ├── AgentModernSpeechSession.swift # iOS 26+ SpeechAnalyzer + SpeechTranscriber 封装（含资产预热）
@@ -129,7 +131,7 @@ ios/WPA/
 - **对话主态**：用户深色/浅青右侧气泡 + 助手透亮白卡（支持 Markdown 标题/引用/缩进与任务列表/GFM 原生 `Grid` 表格、轻量 LaTeX 行内/块级公式与 `\boxed{}` 徽章高亮、推理过程折叠区、代码块复制、流式光标、重试与复制）；工具列表非空时自动展示工具执行轨迹与权限审批卡片。
 - **语音听写态**：输入栏提供麦克风按钮，采用双引擎架构：iOS 26+ 在本地模型就绪时优先走 `SpeechAnalyzer` + `SpeechTranscriber`（未就绪则后台预热下载并无感回退），iOS 17–25 及回退路径使用分段累加加固的 `SFSpeechRecognizer`（`taskHint = .dictation` + 空串拦截 + 停顿重置固化，防止长语音仅剩最后一句）；录音期间展开海盐青柠呼吸状态条、实时音量波形、计时与「取消 / 完成」控制，支持录音中直接发送，并在权限被拒时引导一键前往系统设置；切 Tab、切会话、打开弹窗或退后台时自动停止采集并释放 `AVAudioSession`。
 - **历史会话抽屉 & 独立设置 Sheet**：均通过导航栏进入，完全自包含。
-- **新对话**：两个「+」入口复用同一个置顶空会话，保留其提示词模板，仅选中时标为「当前」。新建即保存，可删除或重命名。启动时核验旧文件，只对默认标题且无消息、待发队列和压缩记录的空会话去重，保留最近更新的一条。清空历史后创建一个新对话。
+- **新对话**：两个「+」入口复用同一个置顶空会话，保留其提示词模板，仅选中时标为「当前」。新建即保存，可删除或重命名。启动时核验旧文件，只对默认标题且无消息、待发队列和压缩记录的空会话去重，保留最近更新的一条。清空历史后创建一个新对话。首条消息发送后先做本地 18 字截断占位（`titleSource = .fallback`）；首轮完整交互结束后后台异步调用轻量非思考参数生成标题（`deepseek-reasoner` 等重推理主模型优先切换非推理备用模型），结果经清洗校验后按 `sessionId` 安全落盘且不改 `updatedAt`，绝不覆盖用户手动重命名（`.user`）。
 - **聊天滚动**：通过同步拖动手势识别用户上翻，暂停流式跟随，回到底部后恢复。
 
 ### 联网搜索与网页读取

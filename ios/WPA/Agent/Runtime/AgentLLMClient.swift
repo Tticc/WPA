@@ -100,6 +100,7 @@ final class AgentLLMClient: @unchecked Sendable {
         let preset: AgentProviderPreset
         let revision: UUID?
         let effort: AgentEffort
+        let isAuxiliary: Bool
     }
 
     private actor OptionCache {
@@ -146,6 +147,33 @@ final class AgentLLMClient: @unchecked Sendable {
         )
     }
 
+    func completeAuxiliary(
+        messages: [AgentMessage],
+        systemPrompt: String,
+        config: AgentConfig,
+        apiKey: String,
+        timeout: TimeInterval = 12,
+        maxAttempts: Int = 1
+    ) async throws -> AgentLLMCompletionResult {
+        var auxConfig = config
+        auxConfig.streamEnabled = false
+        let finalConfig = auxConfig
+        return try await request(
+            messages: messages,
+            systemPrompt: systemPrompt,
+            config: finalConfig,
+            apiKey: apiKey,
+            toolsSnapshot: AgentToolRegistrySnapshot(definitions: [], toolsByName: [:]),
+            timeout: timeout,
+            maxAttempts: maxAttempts,
+            optionsBuilder: { modelName in
+                finalConfig.titleRequestOptions(for: modelName)
+            },
+            isAuxiliary: true,
+            onDelta: { _ in }
+        )
+    }
+
     private func request(
         messages: [AgentMessage],
         systemPrompt: String,
@@ -155,6 +183,8 @@ final class AgentLLMClient: @unchecked Sendable {
         timeout: TimeInterval,
         maxAttempts: Int,
         summaryBudget: AgentSummaryBudget? = nil,
+        optionsBuilder: ((String) -> AgentRequestOptions)? = nil,
+        isAuxiliary: Bool = false,
         onDelta: @MainActor @Sendable (AgentLLMStreamDelta) -> Void
     ) async throws -> AgentLLMCompletionResult {
         let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -175,8 +205,9 @@ final class AgentLLMClient: @unchecked Sendable {
 
         for (modelIdx, modelName) in candidateModels.enumerated() {
             let key = OptionCacheKey(endpoint: endpoint, model: modelName, preset: config.preset,
-                                     revision: config.catalogRevision, effort: config.effort)
-            var options = config.requestOptions(for: modelName)
+                                     revision: config.catalogRevision, effort: config.effort,
+                                     isAuxiliary: isAuxiliary)
+            var options = optionsBuilder?(modelName) ?? config.requestOptions(for: modelName)
             let cached = await Self.optionCache.disabled(for: key)
             options.disabled.formUnion(cached)
             var attempt = 1

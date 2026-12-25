@@ -31,6 +31,8 @@ final class AgentRunner: ObservableObject {
     private var hookPipeline = AgentHookPipeline()
 
     private var activeTask: Task<Void, Never>?
+    var titleTasks: [String: Task<Void, Never>] = [:]
+    var titleAttemptedSessionIDs: Set<String> = []
     private var boundSessionID: String?
     private var requestingModel = false
     private var sessionAllowedToolsBySession: [String: Set<String>] = [:]
@@ -246,6 +248,9 @@ final class AgentRunner: ObservableObject {
             guard sessionStore.currentSession.id == sessionId else { return }
             completed = await self.runLoop(runID: runID, sessionStore: sessionStore, configStore: configStore,
                                            continuingIndex: continuingIndex, compressedRetry: compression == .retry)
+            if completed && !Task.isCancelled && self.activeRunID == runID && sessionStore.currentSession.id == sessionId {
+                self.scheduleTitleGenerationIfNeeded(sessionStore: sessionStore, configStore: configStore)
+            }
         }
     }
 

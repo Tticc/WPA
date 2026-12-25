@@ -26,6 +26,34 @@ enum AgentEffort: String, CaseIterable, Codable, Sendable {
 }
 
 extension AgentConfig {
+    static func isReasoningHeavyModel(_ model: String) -> Bool {
+        let name = model.lowercased().split(separator: "/").last.map(String.init) ?? ""
+        return name.hasPrefix("deepseek-r1") || name == "deepseek-reasoner" ||
+            ["o1", "o3", "o4"].contains { name.hasPrefix($0) }
+    }
+
+    func titleRequestOptions(for model: String) -> AgentRequestOptions {
+        let name = model.lowercased().split(separator: "/").last.map(String.init) ?? ""
+        let levels = catalog.first { $0.id == model }?.levels
+        let effortValue: String?
+        if let levels, levels.contains("none") {
+            effortValue = "none"
+        } else if let levels, levels.contains("minimal") {
+            effortValue = "minimal"
+        } else {
+            effortValue = nil
+        }
+        let noSampling = Self.isReasoningHeavyModel(model) || name.hasPrefix("gpt-5")
+        return AgentRequestOptions(
+            effort: effortValue,
+            thinking: false,
+            replayReasoning: false,
+            temperature: noSampling ? nil : 0.2,
+            streamUsage: false,
+            maxTokens: noSampling ? 256 : 64
+        )
+    }
+
     func requestOptions(for model: String) -> AgentRequestOptions {
         let name = model.lowercased().split(separator: "/").last.map(String.init) ?? ""
         let deepSeek = name.hasPrefix("deepseek-") || preset == .deepseek
@@ -59,6 +87,7 @@ struct AgentRequestOptions: Sendable {
     let replayReasoning: Bool
     let temperature: Double?
     let streamUsage: Bool
+    var maxTokens: Int? = nil
     var disabled = Set<String>()
 
     var fields: [String: Any] {
@@ -69,6 +98,7 @@ struct AgentRequestOptions: Sendable {
         if let effort, !disabled.contains("reasoning_effort") { result["reasoning_effort"] = effort }
         if thinking, !disabled.contains("thinking") { result["thinking"] = ["type": "enabled"] }
         if let temperature, !disabled.contains("temperature") { result["temperature"] = temperature }
+        if let maxTokens, !disabled.contains("max_tokens") { result["max_tokens"] = maxTokens }
         return result
     }
 
@@ -81,7 +111,7 @@ struct AgentRequestOptions: Sendable {
         if fields["stream_options"] != nil && (text.contains("stream_options") || text.contains("include_usage")) {
             return disabled.insert("stream_options").inserted
         }
-        for field in ["reasoning_effort", "thinking", "temperature"] where fields[field] != nil && text.contains(field) {
+        for field in ["reasoning_effort", "thinking", "temperature", "max_tokens"] where fields[field] != nil && text.contains(field) {
             return disabled.insert(field).inserted
         }
         return false
