@@ -20,7 +20,7 @@ enum BookshelfAIClassifier {
         let chapter_hint: String
     }
 
-    private struct AIItem: Decodable {
+    struct AIItem: Decodable {
         let book_key: String
         let category: String
     }
