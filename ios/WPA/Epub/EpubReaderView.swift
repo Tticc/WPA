@@ -244,8 +244,8 @@ struct EpubReaderView: View {
                 showSettings = true
             } label: {
                 VStack(spacing: 2) {
-                    Image(systemName: "textformat.size")
-                    Text("排版").font(.caption2)
+                    Image(systemName: "gearshape")
+                    Text("设置").font(.caption2)
                 }
                 .foregroundStyle(theme.textColor)
                 .frame(maxWidth: .infinity, minHeight: AppTheme.ControlSize.touchTarget)
