@@ -80,6 +80,8 @@ struct EpubReaderView: View {
                     style: styleConfig,
                     initialRatio: pendingRestoreRatio,
                     initialFragment: pendingFragment,
+                    hasPrev: currentSpineIndex > 0,
+                    hasNext: meta.map { currentSpineIndex < $0.spine.count - 1 } ?? false,
                     onTap: {
                         withAnimation(.easeInOut(duration: 0.2)) { showBars.toggle() }
                     },
@@ -92,6 +94,18 @@ struct EpubReaderView: View {
                     },
                     onLinkTap: { targetURL in
                         handleInternalLink(targetURL)
+                    },
+                    onNav: { action in
+                        switch action {
+                        case "prev":
+                            moveChapter(delta: -1)
+                        case "next":
+                            moveChapter(delta: 1)
+                        case "toc":
+                            showTOC = true
+                        default:
+                            break
+                        }
                     }
                 )
                 .ignoresSafeArea(edges: .bottom)
@@ -184,7 +198,10 @@ struct EpubReaderView: View {
         }
         .padding(.horizontal, AppTheme.Spacing.sm)
         .padding(.vertical, AppTheme.Spacing.xs)
-        .background(theme.barBackgroundColor.opacity(0.95))
+        .background(theme.barBackgroundColor)
+        .overlay(alignment: .bottom) {
+            Divider().overlay(theme.secondaryTextColor.opacity(0.18))
+        }
     }
 
     private var bottomBar: some View {
@@ -238,7 +255,10 @@ struct EpubReaderView: View {
         .padding(.horizontal, AppTheme.Spacing.sm)
         .padding(.top, AppTheme.Spacing.xs)
         .padding(.bottom, AppTheme.Spacing.xs)
-        .background(theme.barBackgroundColor.opacity(0.95))
+        .background(theme.barBackgroundColor)
+        .overlay(alignment: .top) {
+            Divider().overlay(theme.secondaryTextColor.opacity(0.18))
+        }
     }
 
     private var settingsSheet: some View {
@@ -443,10 +463,13 @@ private struct EpubWebView: UIViewRepresentable {
     let style: EpubStyleConfig
     let initialRatio: Double
     let initialFragment: String
+    let hasPrev: Bool
+    let hasNext: Bool
     let onTap: () -> Void
     let onProgress: (Double) -> Void
     let onImageTap: (URL) -> Void
     let onLinkTap: (URL) -> Void
+    let onNav: (String) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -462,6 +485,9 @@ private struct EpubWebView: UIViewRepresentable {
             styleProvider: { context.coordinator.parent.style },
             initialScrollProvider: {
                 (context.coordinator.parent.initialRatio, context.coordinator.parent.initialFragment)
+            },
+            navStateProvider: {
+                (context.coordinator.parent.hasPrev, context.coordinator.parent.hasNext)
             }
         )
         config.setURLSchemeHandler(handler, forURLScheme: EpubSchemeHandler.scheme)
@@ -524,6 +550,10 @@ private struct EpubWebView: UIViewRepresentable {
             case "link":
                 if let href = body["href"] as? String, let url = URL(string: href) {
                     parent.onLinkTap(url)
+                }
+            case "nav":
+                if let action = body["action"] as? String {
+                    parent.onNav(action)
                 }
             default:
                 break

@@ -65,17 +65,20 @@ final class EpubSchemeHandler: NSObject, WKURLSchemeHandler {
     private let bookHash: String
     private let styleProvider: () -> EpubStyleConfig
     private let initialScrollProvider: () -> (ratio: Double, fragment: String)
+    private let navStateProvider: () -> (hasPrev: Bool, hasNext: Bool)
 
     init(
         unpackedRoot: URL,
         bookHash: String,
         styleProvider: @escaping () -> EpubStyleConfig,
-        initialScrollProvider: @escaping () -> (ratio: Double, fragment: String)
+        initialScrollProvider: @escaping () -> (ratio: Double, fragment: String),
+        navStateProvider: @escaping () -> (hasPrev: Bool, hasNext: Bool)
     ) {
         self.unpackedRoot = unpackedRoot.standardizedFileURL
         self.bookHash = bookHash
         self.styleProvider = styleProvider
         self.initialScrollProvider = initialScrollProvider
+        self.navStateProvider = navStateProvider
         super.init()
     }
 
@@ -139,7 +142,8 @@ final class EpubSchemeHandler: NSObject, WKURLSchemeHandler {
             let injected = Self.injectReaderAssets(
                 into: html,
                 style: styleProvider(),
-                initial: initialScrollProvider()
+                initial: initialScrollProvider(),
+                navState: navStateProvider()
             )
             responseData = Data(injected.utf8)
             // 使用 text/html 避免严格 XML 模式下内联桥接 JS 触发解析错误
@@ -246,7 +250,8 @@ final class EpubSchemeHandler: NSObject, WKURLSchemeHandler {
     private static func injectReaderAssets(
         into rawHTML: String,
         style: EpubStyleConfig,
-        initial: (ratio: Double, fragment: String)
+        initial: (ratio: Double, fragment: String),
+        navState: (hasPrev: Bool, hasNext: Bool)
     ) -> String {
         let cleaned = sanitizeSourceHTML(rawHTML)
         let csp = """
@@ -265,17 +270,23 @@ final class EpubSchemeHandler: NSObject, WKURLSchemeHandler {
           --wpa-lh: \(max(1.3, min(2.4, style.lineSpacing)));
           --wpa-px: \(max(12, min(40, style.horizontalPadding)))px;
         }
-        html, body {
+        html {
+          background: var(--wpa-bg) !important;
+          margin: 0 !important;
+          padding: 0 !important;
+          overflow-x: hidden !important;
+          -webkit-text-size-adjust: 100% !important;
+        }
+        body {
           background: var(--wpa-bg) !important;
           color: var(--wpa-text) !important;
           font-size: var(--wpa-fs) !important;
           line-height: var(--wpa-lh) !important;
           margin: 0 !important;
-          padding: 18px var(--wpa-px) 96px var(--wpa-px) !important;
+          padding: 20px var(--wpa-px) 96px var(--wpa-px) !important;
           box-sizing: border-box !important;
           overflow-x: hidden !important;
           word-wrap: break-word !important;
-          -webkit-text-size-adjust: 100% !important;
         }
         p, li, dd, dt, blockquote, figcaption, span, div {
           color: inherit !important;
@@ -315,7 +326,50 @@ final class EpubSchemeHandler: NSObject, WKURLSchemeHandler {
           padding-left: 12px !important;
           color: var(--wpa-sec) !important;
         }
+        #wpa-epub-footer {
+          margin-top: 32px !important;
+          padding-top: 16px !important;
+          border-top: 1px solid rgba(128, 128, 128, 0.22) !important;
+          display: flex !important;
+          gap: 10px !important;
+          font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif !important;
+        }
+        #wpa-epub-footer button {
+          flex: 1 1 0 !important;
+          min-width: 0 !important;
+          height: 44px !important;
+          border: none !important;
+          border-radius: 12px !important;
+          font-size: 15px !important;
+          font-weight: 500 !important;
+          background: var(--wpa-card) !important;
+          color: var(--wpa-text) !important;
+          padding: 0 8px !important;
+          margin: 0 !important;
+          -webkit-appearance: none !important;
+          white-space: nowrap !important;
+        }
+        #wpa-epub-footer button.wpa-primary {
+          background: #B27E4C !important;
+          color: #FFFFFF !important;
+          font-weight: 600 !important;
+        }
+        #wpa-epub-footer button:disabled {
+          background: var(--wpa-card) !important;
+          color: var(--wpa-sec) !important;
+          opacity: 0.65 !important;
+        }
         </style>
+        """
+        let nextLabel = navState.hasNext ? "下一章" : "已到末章"
+        let nextDisabledAttr = navState.hasNext ? "" : " disabled"
+        let prevDisabledAttr = navState.hasPrev ? "" : " disabled"
+        let footerHTML = """
+        <footer id="wpa-epub-footer">
+          <button type="button" class="wpa-primary" data-wpa-nav="next"\(nextDisabledAttr)>\(nextLabel)</button>
+          <button type="button" data-wpa-nav="toc">目录</button>
+          <button type="button" data-wpa-nav="prev"\(prevDisabledAttr)>上一章</button>
+        </footer>
         """
         let safeFrag = (try? String(data: JSONSerialization.data(withJSONObject: [initial.fragment]), encoding: .utf8)) ?? "[\"\"]"
         let clampedRatio = min(max(initial.ratio, 0), 1)
@@ -349,6 +403,16 @@ final class EpubSchemeHandler: NSObject, WKURLSchemeHandler {
           document.addEventListener('click', function(ev) {
             var target = ev.target;
             if (!target) return;
+            var navBtn = target.closest ? target.closest('#wpa-epub-footer button[data-wpa-nav]') : null;
+            if (navBtn) {
+              ev.preventDefault();
+              ev.stopPropagation();
+              if (!navBtn.disabled) {
+                post({ type: 'nav', action: navBtn.getAttribute('data-wpa-nav') });
+              }
+              return;
+            }
+            if (target.closest && target.closest('#wpa-epub-footer')) return;
             var img = target.closest ? target.closest('img') : null;
             if (img && img.src) {
               ev.preventDefault();
@@ -406,9 +470,9 @@ final class EpubSchemeHandler: NSObject, WKURLSchemeHandler {
         }
 
         if let bodyEnd = result.range(of: "</body>", options: [.caseInsensitive, .backwards]) {
-            result.insert(contentsOf: bridgeScript, at: bodyEnd.lowerBound)
+            result.insert(contentsOf: footerHTML + "\n" + bridgeScript, at: bodyEnd.lowerBound)
         } else {
-            result += bridgeScript
+            result += footerHTML + "\n" + bridgeScript
         }
         return result
     }
