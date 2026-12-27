@@ -22,6 +22,8 @@ final class APIClient {
     static let shared = APIClient()
 
     private let session: URLSession
+    /// 大文件（原版 EPUB 上传/下载）专用会话：避免被常规 API 的 75s 整单上限截断。
+    private let transferSession: URLSession
     private let decoder: JSONDecoder
 
     private init() {
@@ -30,6 +32,12 @@ final class APIClient {
         cfg.timeoutIntervalForResource = 75
         cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
         self.session = URLSession(configuration: cfg)
+
+        let transferCfg = URLSessionConfiguration.default
+        transferCfg.timeoutIntervalForRequest = 60
+        transferCfg.timeoutIntervalForResource = 600
+        transferCfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        self.transferSession = URLSession(configuration: transferCfg)
         self.decoder = JSONDecoder()
 
         NotificationCenter.default.addObserver(
@@ -39,6 +47,7 @@ final class APIClient {
         ) { [weak self] _ in
             // App 切回前台时清理后台挂起留下的僵死 TCP/HTTP2 连接，避免刷书架一直超时离线
             self?.session.reset {}
+            self?.transferSession.reset {}
             DebugLogStore.log("HTTP", "已重置 URLSession 连接池")
         }
     }
@@ -312,12 +321,12 @@ final class APIClient {
         let url = try makeURL(baseURL: baseURL, path: "/api/import/ebook", queryItems: items)
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
-        req.timeoutInterval = 180
+        req.timeoutInterval = 600
         req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
 
         let start = Date()
-        let (data, resp) = try await session.upload(for: req, fromFile: fileURL)
+        let (data, resp) = try await transferSession.upload(for: req, fromFile: fileURL)
         let ms = Int(Date().timeIntervalSince(start) * 1000)
         if let http = resp as? HTTPURLResponse {
             DebugLogStore.log("HTTP", "\(http.statusCode) POST /api/import/ebook \(ms)ms \(data.count)B")
@@ -355,9 +364,9 @@ final class APIClient {
             queryItems: [URLQueryItem(name: "key", value: bookKey)]
         )
         var req = URLRequest(url: url)
-        req.timeoutInterval = 180
+        req.timeoutInterval = 600
         let start = Date()
-        let (tempURL, resp) = try await session.download(for: req)
+        let (tempURL, resp) = try await transferSession.download(for: req)
         let ms = Int(Date().timeIntervalSince(start) * 1000)
         if let http = resp as? HTTPURLResponse {
             DebugLogStore.log("HTTP", "\(http.statusCode) GET /api/epub/file \(ms)ms")

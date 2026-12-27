@@ -803,6 +803,8 @@ def make_handler(
                         catalog_url=catalog_url,
                     )
                 self._send_json(200, res)
+            except (BrokenPipeError, ConnectionResetError, TimeoutError):
+                return
             except (ValueError, zipfile.BadZipFile) as exc:
                 msg = str(exc) if isinstance(exc, ValueError) else "EPUB 文件损坏或不是有效的压缩包"
                 self._send_json(400, {"ok": False, "error": msg})

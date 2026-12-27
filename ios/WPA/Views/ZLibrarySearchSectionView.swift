@@ -292,7 +292,7 @@ struct ZLibrarySearchSectionView: View {
             case .uploading:
                 HStack(spacing: 6) {
                     ProgressView().scaleEffect(0.8)
-                    Text("拆章入库中…")
+                    Text("上传入库中…")
                         .font(.caption)
                         .foregroundStyle(AppTheme.positiveText)
                 }

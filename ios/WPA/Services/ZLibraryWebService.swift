@@ -253,7 +253,7 @@ final class ZLibraryWebService: NSObject, ObservableObject, WKNavigationDelegate
     private func cancel(_ op: Operation, error: Error) {
         guard active === op else { return }
         // After POST dispatch the caller may leave, but the service owns the file
-        // and the exclusive slot until APIClient returns (75 s resource timeout).
+        // and the exclusive slot until APIClient returns (600 s transfer timeout).
         if !op.uploading { release(op) }
         op.onSearch?(.failure(error))
         op.onImport?(.failure(error))
