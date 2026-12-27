@@ -1,28 +1,53 @@
 import SwiftUI
 
-struct AgentMarkdownView: View {
+private final class AgentMarkdownSectionsCacheEntry {
+    let sections: [AgentMarkdownSection]
+
+    init(sections: [AgentMarkdownSection]) {
+        self.sections = sections
+    }
+}
+
+@MainActor
+private enum AgentMarkdownSectionsCache {
+    private static let cache: NSCache<NSString, AgentMarkdownSectionsCacheEntry> = {
+        let cache = NSCache<NSString, AgentMarkdownSectionsCacheEntry>()
+        cache.countLimit = 64
+        return cache
+    }()
+
+    static func sections(for source: String) -> [AgentMarkdownSection] {
+        let key = source as NSString
+        if let hit = cache.object(forKey: key) {
+            return hit.sections
+        }
+        let parsed = AgentMarkdownSection.group(AgentMarkdownParser.parse(source))
+        cache.setObject(AgentMarkdownSectionsCacheEntry(sections: parsed), forKey: key)
+        return parsed
+    }
+}
+
+struct AgentMarkdownView: View, Equatable {
     let text: String
 
+    static func == (lhs: AgentMarkdownView, rhs: AgentMarkdownView) -> Bool {
+        lhs.text == rhs.text
+    }
+
     var body: some View {
-        let blocks = AgentMarkdownParser.parse(text)
-        VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                renderBlock(block)
+        let sections = AgentMarkdownSectionsCache.sections(for: text)
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
+            ForEach(Array(sections.enumerated()), id: \.offset) { _, section in
+                renderSection(section)
             }
         }
     }
 
     @ViewBuilder
-    private func renderBlock(_ block: AgentMarkdownBlock) -> some View {
-        switch block {
-        case .heading(let level, let content):
-            headingView(level: level, content: content)
-
-        case .paragraph(let lines):
-            inlineText(lines.joined(separator: "\n"))
-                .font(.subheadline)
-                .foregroundStyle(AppTheme.primaryText)
-                .textSelection(.enabled)
+    private func renderSection(_ section: AgentMarkdownSection) -> some View {
+        switch section {
+        case .richText(let blocks):
+            AgentSelectableMarkdownTextView(blocks: blocks)
 
         case .code(let language, let code):
             AgentCodeBlockView(language: language, code: code)
@@ -32,108 +57,7 @@ struct AgentMarkdownView: View {
 
         case .table(let headers, let alignments, let rows):
             AgentMarkdownTableView(headers: headers, alignments: alignments, rows: rows)
-
-        case .blockquote(let lines):
-            inlineText(lines.joined(separator: "\n"))
-                .font(.subheadline)
-                .foregroundStyle(AppTheme.secondaryText)
-                .textSelection(.enabled)
-                .padding(.leading, 11)
-                .padding(.vertical, 2)
-                .overlay(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                        .fill(AppTheme.toggleTint)
-                        .frame(width: 3)
-                }
-
-        case .list(let items):
-            AgentMarkdownListView(items: items)
-
-        case .thematicBreak:
-            Divider()
-                .overlay(AppTheme.cardBorder)
-                .padding(.vertical, 4)
         }
-    }
-
-    @ViewBuilder
-    private func headingView(level: Int, content: String) -> some View {
-        switch level {
-        case 1:
-            inlineText(content)
-                .font(.title3.weight(.bold))
-                .foregroundStyle(AppTheme.primaryText)
-                .textSelection(.enabled)
-                .padding(.top, 4)
-        case 2:
-            inlineText(content)
-                .font(.headline.weight(.bold))
-                .foregroundStyle(AppTheme.primaryText)
-                .textSelection(.enabled)
-                .padding(.top, 4)
-        case 3:
-            inlineText(content)
-                .font(.subheadline.weight(.bold))
-                .foregroundStyle(AppTheme.primaryText)
-                .textSelection(.enabled)
-                .padding(.top, 2)
-        default:
-            inlineText(content)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(AppTheme.primaryText)
-                .textSelection(.enabled)
-                .padding(.top, 2)
-        }
-    }
-
-    private func inlineText(_ source: String) -> Text {
-        Text(Self.makeInlineAttributedString(source))
-    }
-
-    static func makeInlineAttributedString(_ source: String) -> AttributedString {
-        let chunk = AgentMarkdownParser.prepareInline(source)
-        let options = AttributedString.MarkdownParsingOptions(
-            interpretedSyntax: .inlineOnlyPreservingWhitespace
-        )
-
-        guard var attr = try? AttributedString(markdown: chunk.markdownWithPlaceholders, options: options) else {
-            var fallback = source
-            for placeholder in chunk.orderedPlaceholders {
-                if let math = chunk.mathSubstitutions[placeholder] {
-                    let text = math.isBoxed ? " \(math.text) " : math.text
-                    fallback = fallback.replacingOccurrences(of: placeholder, with: text)
-                }
-            }
-            return AttributedString(fallback)
-        }
-
-        for placeholder in chunk.orderedPlaceholders {
-            guard let math = chunk.mathSubstitutions[placeholder],
-                  let range = attr.range(of: placeholder) else {
-                continue
-            }
-            let existingIntent = attr[range].inlinePresentationIntent
-            let existingLink = attr[range].link
-            var container = AttributeContainer()
-            if let existingLink {
-                container.link = existingLink
-            }
-            if math.isBoxed {
-                container.inlinePresentationIntent = existingIntent.map { $0.union(.stronglyEmphasized) } ?? .stronglyEmphasized
-                container.backgroundColor = AppTheme.lemonBadgeBackground
-                container.foregroundColor = AppTheme.primaryText
-                let replacement = AttributedString(" \(math.text) ", attributes: container)
-                attr.replaceSubrange(range, with: replacement)
-            } else {
-                if let existingIntent {
-                    container.inlinePresentationIntent = existingIntent
-                }
-                let replacement = AttributedString(math.text, attributes: container)
-                attr.replaceSubrange(range, with: replacement)
-            }
-        }
-
-        return attr
     }
 }
 
@@ -144,47 +68,39 @@ private struct AgentMathBlockView: View {
         let formatted = AgentMarkdownParser.formatMath(latex)
         ViewThatFits(in: .horizontal) {
             mathContent(formatted)
-                .fixedSize(horizontal: true, vertical: false)
                 .frame(maxWidth: .infinity, alignment: .center)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 mathContent(formatted)
-                    .fixedSize(horizontal: true, vertical: false)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.horizontal, AppTheme.Spacing.sm)
+        .padding(.vertical, AppTheme.Spacing.xs + 2)
         .background(AppTheme.unselectedFill)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.sm, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: AppTheme.Radius.sm, style: .continuous)
                 .stroke(AppTheme.cardBorder, lineWidth: 1)
         )
     }
 
     @ViewBuilder
     private func mathContent(_ formatted: AgentMarkdownFormattedMath) -> some View {
-        if formatted.isBoxed {
-            Text(formatted.text)
-                .font(.system(.subheadline, design: .serif).weight(.semibold))
-                .foregroundStyle(AppTheme.primaryText)
-                .multilineTextAlignment(.center)
-                .textSelection(.enabled)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(AppTheme.lemonBadgeBackground)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .stroke(AppTheme.softPillBorder, lineWidth: 1)
-                )
-        } else {
-            Text(formatted.text)
-                .font(.system(.subheadline, design: .serif))
-                .foregroundStyle(AppTheme.primaryText)
-                .multilineTextAlignment(.center)
-                .textSelection(.enabled)
-        }
+        AgentSelectableTextView(
+            content: .plain(formatted.text),
+            style: formatted.isBoxed ? .subheadlineSerifBold : .subheadlineSerif,
+            colorKind: .primary,
+            alignment: .center,
+            hugsHorizontal: true
+        )
+        .padding(.horizontal, formatted.isBoxed ? AppTheme.Spacing.sm : 0)
+        .padding(.vertical, formatted.isBoxed ? AppTheme.Spacing.xxs + 2 : 0)
+        .background(formatted.isBoxed ? AppTheme.lemonBadgeBackground : Color.clear)
+        .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.xs + 2, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: AppTheme.Radius.xs + 2, style: .continuous)
+                .stroke(formatted.isBoxed ? AppTheme.softPillBorder : Color.clear, lineWidth: 1)
+        )
     }
 }
 
@@ -217,32 +133,34 @@ private struct AgentMarkdownTableView: View {
             }
         }
         .background(AppTheme.cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.sm, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: AppTheme.Radius.sm, style: .continuous)
                 .stroke(AppTheme.cardBorder, lineWidth: 1)
         )
     }
 
     private func cellView(text: String, colIndex: Int, isHeader: Bool) -> some View {
         let align = colIndex < alignments.count ? alignments[colIndex] : .leading
-        return Text(AgentMarkdownView.makeInlineAttributedString(text))
-            .font(isHeader ? .footnote.weight(.semibold) : .footnote)
-            .foregroundStyle(AppTheme.primaryText)
-            .multilineTextAlignment(textAlignment(for: align))
-            .frame(minWidth: 64, maxWidth: 220, alignment: frameAlignment(for: align))
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .gridColumnAlignment(columnAlignment(for: align))
-            .textSelection(.enabled)
+        return AgentSelectableTextView(
+            content: .inlineMarkdown(text),
+            style: isHeader ? .footnoteBold : .footnote,
+            colorKind: .primary,
+            alignment: nsTextAlignment(for: align),
+            minWidth: 64,
+            maxWidth: 220,
+            lineSpacing: 2
+        )
+        .padding(.horizontal, AppTheme.Spacing.xs + 2)
+        .padding(.vertical, AppTheme.Spacing.xs)
+        .gridColumnAlignment(columnAlignment(for: align))
     }
 
-    private func frameAlignment(for alignment: AgentMarkdownTableAlignment) -> Alignment {
+    private func nsTextAlignment(for alignment: AgentMarkdownTableAlignment) -> NSTextAlignment {
         switch alignment {
-        case .leading: return .leading
+        case .leading: return .left
         case .center: return .center
-        case .trailing: return .trailing
+        case .trailing: return .right
         }
     }
 
@@ -251,42 +169,6 @@ private struct AgentMarkdownTableView: View {
         case .leading: return .leading
         case .center: return .center
         case .trailing: return .trailing
-        }
-    }
-
-    private func textAlignment(for alignment: AgentMarkdownTableAlignment) -> TextAlignment {
-        switch alignment {
-        case .leading: return .leading
-        case .center: return .center
-        case .trailing: return .trailing
-        }
-    }
-}
-
-private struct AgentMarkdownListView: View {
-    let items: [AgentMarkdownListItem]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                HStack(alignment: .top, spacing: 6) {
-                    if item.isTask {
-                        Image(systemName: item.isChecked ? "checkmark.square.fill" : "square")
-                            .font(.subheadline)
-                            .foregroundStyle(item.isChecked ? AppTheme.positiveText : AppTheme.secondaryText)
-                    } else {
-                        let isBullet = item.marker == "•" || item.marker == "◦"
-                        Text(item.marker)
-                            .font(.subheadline.weight(isBullet ? .bold : .medium))
-                            .foregroundStyle(AppTheme.secondaryText)
-                    }
-                    Text(AgentMarkdownView.makeInlineAttributedString(item.text))
-                        .font(.subheadline)
-                        .foregroundStyle(AppTheme.primaryText)
-                        .textSelection(.enabled)
-                }
-                .padding(.leading, CGFloat(item.indentLevel) * 14)
-            }
         }
     }
 }

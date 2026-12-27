@@ -17,6 +17,8 @@ targets:
       - ../../ios/WPA/Agent/Models/AgentMessage.swift
       - ../../ios/WPA/Agent/Views/AgentMarkdownParser.swift
       - ../../ios/WPA/Agent/Views/AgentLatexFormatter.swift
+      - ../../ios/WPA/Agent/Views/AgentMarkdownRichTextBuilder.swift
+      - ../../ios/WPA/Agent/Views/AgentSelectableTextView.swift
       - ../../ios/WPA/Agent/Views/AgentMarkdownView.swift
     settings:
       base:

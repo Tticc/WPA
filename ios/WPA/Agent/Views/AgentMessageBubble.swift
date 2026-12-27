@@ -142,12 +142,14 @@ struct AgentMessageBubble: View {
             if isReasoningExpanded {
                 Divider()
                     .overlay(AppTheme.cardBorder)
-                Text(message.reasoning)
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.secondaryText)
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
+                AgentSelectableTextView(
+                    content: .plain(message.reasoning),
+                    style: .caption,
+                    colorKind: .secondary,
+                    lineSpacing: 2
+                )
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
             }
         }
         .background(AppTheme.unselectedFill)
@@ -271,17 +273,15 @@ struct AgentToolTraceRow: View {
             if expanded {
                 Divider()
                     .overlay(AppTheme.cardBorder)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("参数：\(trace.arguments)")
-                        .font(.system(.caption2, design: .monospaced))
-                        .foregroundStyle(AppTheme.secondaryText)
-                    if !trace.resultPreview.isEmpty {
-                        Text("结果：\(trace.resultPreview)")
-                            .font(.system(.caption2, design: .monospaced))
-                            .foregroundStyle(AppTheme.secondaryText)
-                    }
-                }
-                .textSelection(.enabled)
+                let traceText = trace.resultPreview.isEmpty
+                    ? "参数：\(trace.arguments)"
+                    : "参数：\(trace.arguments)\n结果：\(trace.resultPreview)"
+                AgentSelectableTextView(
+                    content: .plain(traceText),
+                    style: .captionMonospaced,
+                    colorKind: .secondary,
+                    lineSpacing: 3
+                )
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
             }
@@ -469,11 +469,14 @@ struct AgentCodeBlockView: View {
                 .overlay(AppTheme.cardBorder)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                Text(code)
-                    .font(.system(.caption, design: .monospaced))
-                    .foregroundStyle(AppTheme.primaryText)
-                    .textSelection(.enabled)
-                    .padding(10)
+                AgentSelectableTextView(
+                    content: .plain(code),
+                    style: .captionMonospaced,
+                    colorKind: .primary,
+                    hugsHorizontal: true,
+                    lineSpacing: 2
+                )
+                .padding(10)
             }
         }
         .background(AppTheme.unselectedFill)

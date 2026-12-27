@@ -72,20 +72,35 @@ private struct Sample: View {
                 }.padding(.top, 100)
             }
         case "G":
-            // Negative control: intentionally wrapped in `if !lines.isEmpty` inside card VStack
-            VStack(alignment: .leading, spacing: 10) {
-                if !lines.isEmpty {
-                    AgentMarkdownView(text: lines)
+            // Multi-line prose + bullet list + numbered inline-code UUID list inside ScrollView + LazyVStack
+            let zLibContent = """
+            找到了！Z-Library 有《国家为什么会失败》的台湾繁体中文版，共找到 5 个版本。
+
+            **《国家为什么会失败：权力、富裕与贫困的根源》**
+
+            - 原名：Why Nations Fail: The Origins of Power, Prosperity, and Poverty
+            - 作者：戴伦·艾塞默鲁
+            - 出版：卫城出版
+
+            **书籍 ID**
+
+            1. `03DAC539-3996-4EAF-8629-D1DAA2FD30EA`
+            2. `9DF0ED14-DAFB-4CA6-826D-F334498CC521`
+            """
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    AgentMessageBubble(message: AgentMessage(role: .assistant, content: zLibContent))
                 }
+                .padding(.top, 20)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(14)
-            .background(AppTheme.cardBackground)
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(AppTheme.cardBorder, lineWidth: 1)
-            )
+        case "H":
+            // Expanded reasoning section + multi-line Markdown inside ScrollView + LazyVStack
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    AgentMessageBubble(message: richMsg)
+                }
+                .padding(.top, 60)
+            }
         default:
             // Baseline: bare AgentMarkdownView
             AgentMarkdownView(text: lines)

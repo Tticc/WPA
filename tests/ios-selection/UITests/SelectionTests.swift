@@ -52,6 +52,19 @@ final class SelectionTests: XCTestCase {
         return nil
     }
 
+    @MainActor private func findSampleElement(in app: XCUIApplication, contains text: String) -> XCUIElement? {
+        let predicate = NSPredicate(format: "value CONTAINS %@ OR label CONTAINS %@", text, text)
+        let textView = app.textViews.matching(predicate).firstMatch
+        if textView.waitForExistence(timeout: 3) {
+            return textView
+        }
+        let staticText = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+        if staticText.waitForExistence(timeout: 2) {
+            return staticText
+        }
+        return nil
+    }
+
     @MainActor private func copySample(_ variant: String, dragging: Bool) -> String {
         let app = XCUIApplication()
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
@@ -59,8 +72,7 @@ final class SelectionTests: XCTestCase {
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         defer { app.terminate() }
-        let label = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", sentence)).firstMatch
-        guard label.waitForExistence(timeout: 5) else { return "no-label" }
+        guard let label = findSampleElement(in: app, contains: sentence) else { return "no-label" }
         let tag = variant + (dragging ? "-drag" : "-baseline")
         let frame = label.frame
         let origin = app.coordinate(withNormalizedOffset: .zero)
@@ -71,7 +83,7 @@ final class SelectionTests: XCTestCase {
         }
         let prefix = "母乳亲喂按需喂养，"
         let pressOffset = offset(prefix + "不", dy: 0)
-        print("SELECTION_DEBUG \(tag) labelFrame=\(frame) press=(\(pressOffset.dx), \(pressOffset.dy)) lineHeight=\(font.lineHeight)")
+        print("SELECTION_DEBUG \(tag) type=\(label.elementType.rawValue) labelFrame=\(frame) press=(\(pressOffset.dx), \(pressOffset.dy)) lineHeight=\(font.lineHeight)")
         capture(tag + "-before")
         origin.withOffset(pressOffset).press(forDuration: 0.85)
         guard let initialCopy = findCopyElement(in: app, timeout: 3) else {
@@ -109,7 +121,7 @@ final class SelectionTests: XCTestCase {
     }
 
     @MainActor func testRightHandle() {
-        for variant in ["A", "B", "C", "D", "E", "F", "G", "H"] {
+        for variant in ["A", "B", "C", "D", "E", "F", "H"] {
             let start = copySample(variant, dragging: false)
             let end = start == "不必" ? copySample(variant, dragging: true) : "skipped"
             let outcome: String
@@ -120,5 +132,35 @@ final class SelectionTests: XCTestCase {
             else { outcome = "inconclusive" }
             print("SELECTION_RESULT \(variant) \(outcome) \(start) -> \(end)")
         }
+    }
+
+    @MainActor func testCrossBlockListSelection() {
+        let app = XCUIApplication()
+        app.launchEnvironment["VARIANT"] = "G"
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        defer { app.terminate() }
+
+        guard let textView = findSampleElement(in: app, contains: "03DAC539") else {
+            XCTFail("Expected merged UITextView containing UUID list")
+            return
+        }
+        XCTAssertEqual(textView.elementType, .textView, "Prose and lists should share a single UITextView")
+        let frame = textView.frame
+        let start = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: frame.minX + 60, dy: frame.minY + 30))
+        start.press(forDuration: 0.85)
+        capture("G-list-selected")
+        guard let initialCopy = findCopyElement(in: app, timeout: 3) else {
+            XCTFail("Expected Copy menu in merged UITextView")
+            return
+        }
+        let end = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: frame.minX + 180, dy: min(frame.maxY - 20, frame.minY + 180)))
+        start.press(forDuration: 0.2, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
+        capture("G-list-dragged")
+        let afterFrame = textView.frame
+        print("SELECTION_RESULT G-multiline frameDeltaY=\(afterFrame.minY - frame.minY) initialCopy=\(initialCopy.source)")
+        XCTAssertLessThan(abs(afterFrame.minY - frame.minY), 24, "Dragging selection should not jump the ScrollView upward")
     }
 }

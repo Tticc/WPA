@@ -23,12 +23,7 @@ struct AgentView: View {
     @State private var showFrozenPromptSheet: Bool = false
     @FocusState private var isInputFocused: Bool
     @State private var isAutoScrollEnabled: Bool = true
-    @State private var scrollViewportHeight: CGFloat = 0
-    @State private var bottomAnchorMaxY: CGFloat = .infinity
-    @State private var isUserDraggingScroll: Bool = false
-    @State private var lastUserScrollGestureAt: Date = .distantPast
-    @State private var lastManualScrollAwayAt: Date = .distantPast
-    @State private var lastAutoScrollAt: Date = .distantPast
+    @State private var scrollTracker = AgentScrollTracker()
 
     private var isEditing: Bool {
         editingMessage != nil || runner.delivery.editingID != nil
@@ -464,53 +459,62 @@ struct AgentView: View {
                 GeometryReader { geo in
                     Color.clear
                         .onAppear {
-                            scrollViewportHeight = geo.size.height
+                            scrollTracker.viewportHeight = geo.size.height
                         }
                         .onChange(of: geo.size.height) { _, newHeight in
-                            scrollViewportHeight = newHeight
+                            scrollTracker.viewportHeight = newHeight
                         }
                 }
             )
             .simultaneousGesture(
-                DragGesture(minimumDistance: 4)
+                DragGesture(minimumDistance: 6)
                     .onChanged { value in
-                        isUserDraggingScroll = true
-                        lastUserScrollGestureAt = Date()
-                        if value.translation.height > 6 {
-                            isAutoScrollEnabled = false
-                            lastManualScrollAwayAt = Date()
+                        let dy = value.translation.height
+                        let dx = value.translation.width
+                        // Ignore predominantly horizontal drags (e.g. text selection handles).
+                        guard abs(dy) > abs(dx) else { return }
+                        scrollTracker.isUserDragging = true
+                        scrollTracker.lastUserScrollGestureAt = Date()
+                        if dy > 6 {
+                            if isAutoScrollEnabled { isAutoScrollEnabled = false }
+                            scrollTracker.lastManualScrollAwayAt = Date()
                         }
                     }
                     .onEnded { value in
-                        isUserDraggingScroll = false
-                        lastUserScrollGestureAt = Date()
+                        let wasDragging = scrollTracker.isUserDragging
+                        scrollTracker.isUserDragging = false
+                        guard wasDragging || abs(value.translation.height) > abs(value.translation.width) else {
+                            return
+                        }
+                        scrollTracker.lastUserScrollGestureAt = Date()
                         if value.predictedEndTranslation.height > 20 {
-                            isAutoScrollEnabled = false
-                            lastManualScrollAwayAt = Date()
+                            if isAutoScrollEnabled { isAutoScrollEnabled = false }
+                            scrollTracker.lastManualScrollAwayAt = Date()
                         }
                     }
             )
             .onPreferenceChange(AgentBottomAnchorMaxYKey.self) { bottomMaxY in
-                guard scrollViewportHeight > 0, bottomMaxY.isFinite else { return }
-                bottomAnchorMaxY = bottomMaxY
-                let isNearBottom = bottomMaxY <= scrollViewportHeight + 44
+                let viewportHeight = scrollTracker.viewportHeight
+                guard viewportHeight > 0, bottomMaxY.isFinite else { return }
+                scrollTracker.bottomAnchorMaxY = bottomMaxY
+                let isNearBottom = bottomMaxY <= viewportHeight + 44
                 let now = Date()
                 if isNearBottom {
                     if !isAutoScrollEnabled,
-                       !isUserDraggingScroll,
-                       now.timeIntervalSince(lastManualScrollAwayAt) > 0.25 {
+                       !scrollTracker.isUserDragging,
+                       now.timeIntervalSince(scrollTracker.lastManualScrollAwayAt) > 0.25 {
                         isAutoScrollEnabled = true
                     }
                     if isAutoScrollEnabled,
-                       !isUserDraggingScroll,
-                       bottomMaxY > scrollViewportHeight - 2,
-                       now.timeIntervalSince(lastManualScrollAwayAt) > 0.25,
-                       now.timeIntervalSince(lastUserScrollGestureAt) >= 0.4 {
+                       !scrollTracker.isUserDragging,
+                       bottomMaxY > viewportHeight - 2,
+                       now.timeIntervalSince(scrollTracker.lastManualScrollAwayAt) > 0.25,
+                       now.timeIntervalSince(scrollTracker.lastUserScrollGestureAt) >= 0.4 {
                         scrollToBottom(proxy: proxy, animated: false, force: false)
                     }
                 } else {
                     if isAutoScrollEnabled,
-                       (isUserDraggingScroll || now.timeIntervalSince(lastUserScrollGestureAt) < 1.2) {
+                       (scrollTracker.isUserDragging || now.timeIntervalSince(scrollTracker.lastUserScrollGestureAt) < 1.2) {
                         isAutoScrollEnabled = false
                     }
                 }
@@ -555,7 +559,7 @@ struct AgentView: View {
             }
             .onChange(of: sessionStore.currentSession.id) { _, _ in
                 isAutoScrollEnabled = true
-                bottomAnchorMaxY = .infinity
+                scrollTracker.bottomAnchorMaxY = .infinity
                 scrollToBottom(proxy: proxy, animated: false, force: true, onlyIfOverflowing: false)
             }
             .onChange(of: messages.count) { _, _ in
@@ -700,16 +704,16 @@ struct AgentView: View {
         onlyIfOverflowing: Bool = true
     ) {
         if onlyIfOverflowing,
-           scrollViewportHeight > 0,
-           bottomAnchorMaxY.isFinite,
-           bottomAnchorMaxY <= scrollViewportHeight - 2 {
+           scrollTracker.viewportHeight > 0,
+           scrollTracker.bottomAnchorMaxY.isFinite,
+           scrollTracker.bottomAnchorMaxY <= scrollTracker.viewportHeight - 2 {
             return
         }
         let now = Date()
-        if !force && now.timeIntervalSince(lastAutoScrollAt) < 0.06 {
+        if !force && now.timeIntervalSince(scrollTracker.lastAutoScrollAt) < 0.06 {
             return
         }
-        lastAutoScrollAt = now
+        scrollTracker.lastAutoScrollAt = now
         if animated {
             withAnimation(.easeOut(duration: 0.2)) {
                 proxy.scrollTo("__bottom__", anchor: .bottom)
@@ -728,6 +732,16 @@ struct AgentView: View {
             for: nil
         )
     }
+}
+
+@MainActor
+private final class AgentScrollTracker {
+    var viewportHeight: CGFloat = 0
+    var bottomAnchorMaxY: CGFloat = .infinity
+    var isUserDragging: Bool = false
+    var lastUserScrollGestureAt: Date = .distantPast
+    var lastManualScrollAwayAt: Date = .distantPast
+    var lastAutoScrollAt: Date = .distantPast
 }
 
 private struct AgentBottomAnchorMaxYKey: PreferenceKey {
