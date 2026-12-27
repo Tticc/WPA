@@ -15,8 +15,9 @@ struct BookCoverView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
-            Group {
+        Color.clear
+            .aspectRatio(3.0 / 4.0, contentMode: .fit)
+            .overlay {
                 if let uiImage = coverCache.image(for: book.bookKey) {
                     Image(uiImage: uiImage)
                         .resizable()
@@ -25,55 +26,54 @@ struct BookCoverView: View {
                     placeholderCover
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
-
-            if showBadges && book.isPinned {
-                Text("置顶")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(AppTheme.primaryText)
-                    .padding(.horizontal, AppTheme.Spacing.xxs + 2)
-                    .padding(.vertical, 2)
-                    .background(AppTheme.barGlassBackground)
-                    .clipShape(Capsule())
-                    .overlay(Capsule().stroke(AppTheme.softPillBorder, lineWidth: 1))
-                    .padding(AppTheme.Spacing.xxs + 2)
-            }
-        }
-        .aspectRatio(3.0 / 4.0, contentMode: .fit)
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .stroke(AppTheme.cardBorder, lineWidth: 1)
-        )
-        .shadow(color: Color.black.opacity(0.06), radius: 4, x: 0, y: 2)
-        .overlay(alignment: .bottomLeading) {
-            if showBadges && (book.isEpub || isOfflineReady) {
-                HStack(spacing: AppTheme.Spacing.xxs) {
-                    if book.isEpub {
-                        miniBadge(text: "EPUB")
-                    }
-                    if isOfflineReady {
-                        Image(systemName: "arrow.down.circle.fill")
-                            .font(.caption2)
-                            .foregroundStyle(AppTheme.positiveText)
-                            .padding(2)
-                            .background(AppTheme.barGlassBackground)
-                            .clipShape(Circle())
-                    }
+            .overlay(alignment: .topTrailing) {
+                if showBadges && book.isPinned {
+                    Text("置顶")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(AppTheme.primaryText)
+                        .padding(.horizontal, AppTheme.Spacing.xxs + 2)
+                        .padding(.vertical, 2)
+                        .background(AppTheme.barGlassBackground)
+                        .clipShape(Capsule())
+                        .overlay(Capsule().stroke(AppTheme.softPillBorder, lineWidth: 1))
+                        .padding(AppTheme.Spacing.xxs + 2)
                 }
-                .padding(AppTheme.Spacing.xxs + 2)
             }
-        }
-        .onAppear {
-            if book.isEpub {
-                coverCache.requestCover(
-                    for: book,
-                    baseURL: settings.normalizedBaseURL,
-                    epubStore: epubStore
-                )
+            .overlay(alignment: .bottomLeading) {
+                if showBadges && book.isEpub {
+                    miniBadge(text: "EPUB")
+                        .padding(AppTheme.Spacing.xxs + 2)
+                }
             }
-        }
+            .overlay(alignment: .bottomTrailing) {
+                if showBadges && isOfflineReady {
+                    Image(systemName: "checkmark")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(AppTheme.positiveText)
+                        .frame(width: 20, height: 20)
+                        .background(AppTheme.barGlassBackground)
+                        .clipShape(Circle())
+                        .overlay(Circle().stroke(AppTheme.softPillBorder, lineWidth: 1))
+                        .padding(AppTheme.Spacing.xxs + 2)
+                        .accessibilityLabel("本机已离线")
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .stroke(AppTheme.cardBorder, lineWidth: 1)
+            )
+            .shadow(color: Color.black.opacity(0.06), radius: 4, x: 0, y: 2)
+            .onAppear {
+                if book.isEpub {
+                    coverCache.requestCover(
+                        for: book,
+                        baseURL: settings.normalizedBaseURL,
+                        epubStore: epubStore
+                    )
+                }
+            }
     }
 
     private var placeholderCover: some View {
@@ -105,11 +105,13 @@ struct BookCoverView: View {
                         .font(.caption2)
                         .foregroundStyle(palette.ink.opacity(0.72))
                         .lineLimit(1)
+                        .padding(.trailing, (showBadges && isOfflineReady) ? AppTheme.Spacing.xl : 0)
                 } else if !book.siteName.isEmpty {
                     Text(book.siteName)
                         .font(.caption2)
                         .foregroundStyle(palette.ink.opacity(0.66))
                         .lineLimit(1)
+                        .padding(.trailing, (showBadges && isOfflineReady) ? AppTheme.Spacing.xl : 0)
                 }
             }
             .padding(.leading, AppTheme.Spacing.sm)
@@ -193,6 +195,7 @@ struct BookshelfGridBookCard: View {
                     .lineLimit(1)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .contentShape(Rectangle())
     }
 }
