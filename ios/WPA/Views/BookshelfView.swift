@@ -127,7 +127,8 @@ struct BookshelfView: View {
                         existingBooks: books,
                         onTriggerSearch: { triggerZLibrarySearch() },
                         onDownload: { item in downloadZLibraryItem(item) },
-                        onOpenExistingBook: { book in openBookForReading(book) }
+                        onOpenExistingBook: { book in openBookForReading(book) },
+                        onCopied: { message in toastMessage = message }
                     )
                 }
             }

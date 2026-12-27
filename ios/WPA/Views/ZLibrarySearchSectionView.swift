@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct ZLibrarySearchSectionView: View {
     @ObservedObject var zlibService: ZLibraryWebService
@@ -8,6 +9,7 @@ struct ZLibrarySearchSectionView: View {
     let onTriggerSearch: () -> Void
     let onDownload: (ZLibraryBookItem) -> Void
     let onOpenExistingBook: (Book) -> Void
+    var onCopied: ((String) -> Void)? = nil
 
     var body: some View {
         Section {
@@ -179,6 +181,77 @@ struct ZLibrarySearchSectionView: View {
             }
         }
         .padding(.vertical, 4)
+        .contentShape(Rectangle())
+        .contextMenu {
+            Button {
+                copyToPasteboard(item.title, label: "书名")
+            } label: {
+                Label("复制书名", systemImage: "doc.on.doc")
+            }
+
+            let trimmedAuthor = item.author.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedAuthor.isEmpty {
+                Button {
+                    copyToPasteboard(trimmedAuthor, label: "作者")
+                } label: {
+                    Label("复制作者", systemImage: "person")
+                }
+            }
+
+            Button {
+                copyToPasteboard(formattedBookInfo(for: item), label: "书目信息")
+            } label: {
+                Label("复制书目信息", systemImage: "doc.on.clipboard")
+            }
+
+            if let detailURL = validDetailURLString(for: item) {
+                Divider()
+                Button {
+                    copyToPasteboard(detailURL, label: "详情链接")
+                } label: {
+                    Label("复制详情链接", systemImage: "link")
+                }
+            }
+        }
+    }
+
+    private func copyToPasteboard(_ text: String, label: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        UIPasteboard.general.string = trimmed
+        onCopied?("已复制\(label)")
+    }
+
+    private func formattedBookInfo(for item: ZLibraryBookItem) -> String {
+        var lines: [String] = []
+        let title = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !title.isEmpty {
+            lines.append(title)
+        }
+        let metaParts = [item.author, item.publisher, item.year, item.language]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        if !metaParts.isEmpty {
+            lines.append(metaParts.joined(separator: " · "))
+        }
+        let ext = item.normalizedExtension
+        let size = item.fileSize.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fileParts = [ext, size].filter { !$0.isEmpty }
+        if !fileParts.isEmpty {
+            lines.append(fileParts.joined(separator: " · "))
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private func validDetailURLString(for item: ZLibraryBookItem) -> String? {
+        let trimmed = item.detailURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              url.host != nil else {
+            return nil
+        }
+        return trimmed
     }
 
     @ViewBuilder
