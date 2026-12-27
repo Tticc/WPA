@@ -548,6 +548,334 @@ def _detect_extension(file_path: str, filename: str) -> str:
     return ".txt"
 
 
+def _parse_nav_toc_tree(zf: zipfile.ZipFile, nav_path: str) -> list[dict]:
+    """解析 EPUB3 nav.xhtml 目录树，保留多级层级与页内锚点。"""
+    items: list[dict] = []
+    try:
+        raw = _read_zip_member_capped(zf, nav_path, max_bytes=4 * 1024 * 1024)
+        root = ET.fromstring(_decode_bytes(raw))
+    except Exception:
+        return items
+    base_dir = posixpath.dirname(nav_path)
+
+    def walk_list(list_elem: ET.Element, level: int) -> None:
+        for child in list_elem:
+            if _local_tag(child.tag) != "li":
+                continue
+            label = ""
+            raw_href = ""
+            sublists: list[ET.Element] = []
+            for sub in child:
+                slt = _local_tag(sub.tag)
+                if slt in ("a", "span") and not label:
+                    label = _normalize_ws("".join(sub.itertext()))
+                    if slt == "a":
+                        raw_href = sub.attrib.get("href", "")
+                elif slt in ("ol", "ul"):
+                    sublists.append(sub)
+            if raw_href:
+                parts = raw_href.split("#", 1)
+                zpath = _normalize_zip_path(base_dir, parts[0])
+                frag = urllib.parse.unquote(parts[1].strip()) if len(parts) > 1 else ""
+                if zpath:
+                    items.append(
+                        {
+                            "title": label or posixpath.basename(zpath),
+                            "href": zpath,
+                            "fragment": frag,
+                            "level": min(level, 4),
+                        }
+                    )
+            for subl in sublists:
+                walk_list(subl, level + 1)
+
+    for nav in root.iter():
+        if _local_tag(nav.tag) != "nav":
+            continue
+        nav_type = " ".join(
+            str(v).lower()
+            for k, v in nav.attrib.items()
+            if k.lower().endswith("type")
+        )
+        if "toc" not in nav_type and items:
+            continue
+        for child in nav:
+            if _local_tag(child.tag) in ("ol", "ul"):
+                walk_list(child, 0)
+        if items and "toc" in nav_type:
+            break
+    return items
+
+
+def _parse_ncx_toc_tree(zf: zipfile.ZipFile, ncx_path: str) -> list[dict]:
+    """解析 EPUB2 toc.ncx 目录树，保留多级层级与页内锚点。"""
+    items: list[dict] = []
+    try:
+        raw = _read_zip_member_capped(zf, ncx_path, max_bytes=4 * 1024 * 1024)
+        root = ET.fromstring(_decode_bytes(raw))
+    except Exception:
+        return items
+    base_dir = posixpath.dirname(ncx_path)
+
+    def walk_np(elem: ET.Element, level: int) -> None:
+        label = ""
+        raw_src = ""
+        child_nps: list[ET.Element] = []
+        for sub in elem:
+            slt = _local_tag(sub.tag)
+            if slt == "navlabel" and not label:
+                for text_el in sub.iter():
+                    if _local_tag(text_el.tag) == "text":
+                        label = _normalize_ws("".join(text_el.itertext()))
+                        if label:
+                            break
+            elif slt == "content" and not raw_src:
+                raw_src = sub.attrib.get("src", "")
+            elif slt == "navpoint":
+                child_nps.append(sub)
+        if raw_src:
+            parts = raw_src.split("#", 1)
+            zpath = _normalize_zip_path(base_dir, parts[0])
+            frag = urllib.parse.unquote(parts[1].strip()) if len(parts) > 1 else ""
+            if zpath:
+                items.append(
+                    {
+                        "title": label or posixpath.basename(zpath),
+                        "href": zpath,
+                        "fragment": frag,
+                        "level": min(level, 4),
+                    }
+                )
+        for cnp in child_nps:
+            walk_np(cnp, level + 1)
+
+    navmap = None
+    for el in root.iter():
+        if _local_tag(el.tag) == "navmap":
+            navmap = el
+            break
+    if navmap is not None:
+        for child in navmap:
+            if _local_tag(child.tag) == "navpoint":
+                walk_np(child, 0)
+    return items
+
+
+def extract_epub_metadata(file_path: str, fallback_title: str = "") -> dict:
+    """轻量读取 EPUB 元数据、spine 阅读顺序与多级目录树（不解压/不解析正文 HTML）。"""
+    with zipfile.ZipFile(file_path, "r") as zf:
+        all_names = [info.filename for info in zf.infolist() if not info.is_dir()]
+        names_set = set(all_names)
+        lower_lookup = {n.lower(): n for n in all_names}
+
+        def resolve_name(candidate: str) -> str:
+            if candidate in names_set:
+                return candidate
+            return lower_lookup.get(candidate.lower(), "")
+
+        opf_path = _find_opf_path(zf, names_set)
+        parsed_title = ""
+        parsed_author = ""
+        spine_items: list[dict] = []
+        toc_tree: list[dict] = []
+        toc_map: dict[str, str] = {}
+
+        if opf_path:
+            opf_raw = _read_zip_member_capped(zf, opf_path, max_bytes=8 * 1024 * 1024)
+            opf_root = ET.fromstring(_decode_bytes(opf_raw))
+            opf_dir = posixpath.dirname(opf_path)
+
+            manifest: dict[str, tuple[str, str, str]] = {}
+            spine_ids: list[str] = []
+            spine_toc_id = ""
+
+            for elem in opf_root.iter():
+                lt = _local_tag(elem.tag)
+                if lt == "title" and not parsed_title:
+                    t = _normalize_ws("".join(elem.itertext()))
+                    if t:
+                        parsed_title = t
+                elif lt == "creator" and not parsed_author:
+                    a = _normalize_ws("".join(elem.itertext()))
+                    if a:
+                        parsed_author = a
+                elif lt == "item":
+                    item_id = elem.attrib.get("id", "")
+                    href = elem.attrib.get("href", "")
+                    mtype = (elem.attrib.get("media-type") or "").lower()
+                    props = (elem.attrib.get("properties") or "").lower()
+                    zpath = _normalize_zip_path(opf_dir, href)
+                    if item_id and zpath:
+                        manifest[item_id] = (zpath, mtype, props)
+                elif lt == "spine":
+                    spine_toc_id = elem.attrib.get("toc", "")
+                    for child in elem:
+                        if _local_tag(child.tag) == "itemref":
+                            idref = child.attrib.get("idref", "")
+                            if idref:
+                                spine_ids.append(idref)
+
+            # 优先 EPUB3 nav，其次 EPUB2 ncx
+            for zpath, mtype, props in manifest.values():
+                if "nav" in props.split():
+                    real = resolve_name(zpath)
+                    if real:
+                        toc_tree = _parse_nav_toc_tree(zf, real)
+                        if toc_tree:
+                            break
+            if not toc_tree:
+                ncx_candidates: list[str] = []
+                if spine_toc_id and spine_toc_id in manifest:
+                    ncx_candidates.append(manifest[spine_toc_id][0])
+                for zpath, mtype, _ in manifest.values():
+                    if mtype == "application/x-dtbncx+xml":
+                        ncx_candidates.append(zpath)
+                for cand in ncx_candidates:
+                    real = resolve_name(cand)
+                    if real:
+                        toc_tree = _parse_ncx_toc_tree(zf, real)
+                        if toc_tree:
+                            break
+
+            # 规范化 toc_tree 路径大小写
+            cleaned_toc: list[dict] = []
+            for entry in toc_tree:
+                real = resolve_name(entry["href"])
+                if not real:
+                    continue
+                cleaned_toc.append(
+                    {
+                        "title": entry["title"],
+                        "href": real,
+                        "fragment": entry.get("fragment", ""),
+                        "level": int(entry.get("level", 0)),
+                    }
+                )
+                toc_map.setdefault(real, entry["title"])
+            toc_tree = cleaned_toc
+
+            for idref in spine_ids:
+                entry = manifest.get(idref)
+                if not entry:
+                    continue
+                zpath, mtype, _ = entry
+                real = resolve_name(zpath)
+                if not real:
+                    continue
+                is_html = "html" in mtype or real.lower().endswith(
+                    (".xhtml", ".html", ".htm")
+                )
+                if is_html:
+                    idx = len(spine_items)
+                    spine_items.append(
+                        {
+                            "index": idx,
+                            "href": real,
+                            "title": toc_map.get(real, "") or f"第 {idx + 1} 节",
+                        }
+                    )
+
+        if not spine_items:
+            fallback_paths = sorted(
+                n
+                for n in all_names
+                if n.lower().endswith((".xhtml", ".html", ".htm"))
+                and not posixpath.basename(n).lower().startswith("nav")
+            )
+            for idx, real in enumerate(fallback_paths):
+                spine_items.append(
+                    {
+                        "index": idx,
+                        "href": real,
+                        "title": toc_map.get(real, "") or f"第 {idx + 1} 节",
+                    }
+                )
+
+        if not spine_items:
+            raise ValueError("EPUB 文件中未找到可读章节页面")
+
+        if not toc_tree:
+            toc_tree = [
+                {
+                    "title": s["title"],
+                    "href": s["href"],
+                    "fragment": "",
+                    "level": 0,
+                }
+                for s in spine_items
+            ]
+
+    final_title = parsed_title or fallback_title or "未命名书籍"
+    return {
+        "title": final_title,
+        "author": parsed_author,
+        "spine": spine_items,
+        "toc": toc_tree,
+    }
+
+
+def import_epub_raw_into_store(
+    store,
+    file_path: str,
+    filename: str,
+    book_title: str = "",
+    book_id: str = "",
+    author: str = "",
+    site_name: str = "Z-Library",
+    catalog_url: str = "",
+) -> dict:
+    """原版 EPUB 直存模式：只提取元数据/目录树，保留原始 .epub 文件供 WKWebView 渲染。"""
+    stem = os.path.splitext(os.path.basename((filename or "").strip()))[0]
+    fallback_title = (book_title or "").strip() or stem or "未命名书籍"
+    meta = extract_epub_metadata(file_path, fallback_title=fallback_title)
+
+    final_title = (book_title or "").strip() or meta["title"] or fallback_title
+    final_author = (author or "").strip() or meta.get("author", "")
+    meta["title"] = final_title
+    meta["author"] = final_author
+
+    clean_site = (site_name or "").strip() or "Z-Library"
+    raw_id = (book_id or "").strip()
+    clean_id = re.sub(r"[^A-Za-z0-9_.-]+", "_", raw_id).strip("_") if raw_id else ""
+    if not clean_id:
+        clean_id = _stream_sha256_prefix(file_path)
+
+    if clean_site.lower() == "z-library" and raw_id:
+        book_key = f"zlib::{clean_id}"
+    else:
+        book_key = f"ebook::{clean_id}"
+
+    encoded_id = urllib.parse.quote(clean_id, safe="")
+    safe_catalog = (
+        catalog_url.strip()
+        if _is_safe_http_url(catalog_url)
+        else f"https://zh.z-library.sk/book/{encoded_id}"
+    )
+
+    result = store.import_epub_book(
+        book_key=book_key,
+        book_title=final_title,
+        site_name=clean_site,
+        catalog_url=safe_catalog,
+        source_path=file_path,
+        meta=meta,
+    )
+    return {
+        "ok": True,
+        "book_key": result["book_key"],
+        "book_title": final_title,
+        "site_name": clean_site,
+        "author": final_author,
+        "book_format": "epub",
+        "epub_size": result["epub_size"],
+        "epub_chapter_count": result["epub_chapter_count"],
+        "cache_count": result["epub_chapter_count"],
+        "total_chars": 0,
+        "is_complete": 1,
+        "book": result["book"],
+    }
+
+
 def import_ebook_into_store(
     store,
     file_path: str,

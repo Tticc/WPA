@@ -91,6 +91,13 @@ def handle_pwa_get(
         if not target:
             handler._send_html(404, render_not_found_html("未找到该书籍"), head_only=head_only)
             return True
+        if (target.get("book") or {}).get("book_format") == "epub":
+            handler._send_html(
+                200,
+                render_not_found_html("该书籍为原版 EPUB 格式，请在 iOS App 中打开阅读", clear_last_view=False),
+                head_only=head_only,
+            )
+            return True
         if target["mode"] == "cache" and target.get("url"):
             loc = "/cache?" + urllib.parse.urlencode({"url": target["url"]})
             handler._send_redirect(302, loc)

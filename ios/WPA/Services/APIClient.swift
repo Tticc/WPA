@@ -332,4 +332,62 @@ final class APIClient {
             throw APIError.decodingFailed(error.localizedDescription)
         }
     }
+
+    // MARK: - 原版 EPUB 接口
+
+    func fetchEpubMeta(baseURL: String, bookKey: String) async throws -> EpubMeta {
+        let url = try makeURL(
+            baseURL: baseURL,
+            path: "/api/epub/meta",
+            queryItems: [URLQueryItem(name: "key", value: bookKey)]
+        )
+        let resp = try await requestJSON(EpubMetaResponse.self, url: url)
+        guard resp.ok, let meta = resp.meta else {
+            throw APIError.badStatus(404, resp.error ?? "未能获取 EPUB 目录")
+        }
+        return meta
+    }
+
+    func downloadEpubFile(baseURL: String, bookKey: String) async throws -> URL {
+        let url = try makeURL(
+            baseURL: baseURL,
+            path: "/api/epub/file",
+            queryItems: [URLQueryItem(name: "key", value: bookKey)]
+        )
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 180
+        let start = Date()
+        let (tempURL, resp) = try await session.download(for: req)
+        let ms = Int(Date().timeIntervalSince(start) * 1000)
+        if let http = resp as? HTTPURLResponse {
+            DebugLogStore.log("HTTP", "\(http.statusCode) GET /api/epub/file \(ms)ms")
+            if !(200...299).contains(http.statusCode) {
+                try? FileManager.default.removeItem(at: tempURL)
+                throw APIError.badStatus(http.statusCode, "下载 EPUB 失败 (\(http.statusCode))")
+            }
+        }
+        return tempURL
+    }
+
+    func fetchEpubProgress(baseURL: String, bookKey: String) async throws -> EpubProgress? {
+        let url = try makeURL(
+            baseURL: baseURL,
+            path: "/api/epub/progress",
+            queryItems: [URLQueryItem(name: "key", value: bookKey)]
+        )
+        let resp = try await requestJSON(EpubProgressResponse.self, url: url)
+        return resp.progress
+    }
+
+    func syncEpubProgress(baseURL: String, progress: EpubProgress) async throws {
+        let url = try makeURL(baseURL: baseURL, path: "/api/epub/progress")
+        let body: [String: Any] = [
+            "book_key": progress.bookKey,
+            "spine_index": progress.spineIndex,
+            "chapter_href": progress.chapterHref,
+            "chapter_title": progress.chapterTitle,
+            "scroll_ratio": progress.scrollRatio
+        ]
+        _ = try await requestJSON(EpubProgressResponse.self, url: url, method: "POST", body: body)
+    }
 }

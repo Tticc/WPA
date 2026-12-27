@@ -181,6 +181,7 @@ class EbookImportTest(unittest.TestCase):
                 "author": "当年明月",
                 "site_name": "Z-Library",
                 "catalog_url": "https://zh.z-library.sk/book/8jmrydQGvZ/ming.html",
+                "mode": "text",
             }
         )
         req = urllib.request.Request(
@@ -295,6 +296,139 @@ class EbookImportTest(unittest.TestCase):
         self.assertEqual(len(gb_chaps), 1)
         self.assertEqual(gb_chaps[0][0], "第 1 部分")
         self.assertIn("第一段中文正文。", gb_chaps[0][1])
+
+    def test_epub_raw_import_meta_range_progress_and_delete(self):
+        # 1. 先同步一本原有网文书，确保双轨共存互不影响
+        sync_req = urllib.request.Request(
+            self._url("/api/sync"),
+            data=json.dumps(
+                {
+                    "book_title": "诡秘之主",
+                    "chapter_title": "第一章 绯红",
+                    "chapter_url": "https://example.com/guimi/1.html",
+                    "content_text": "痛！好痛！",
+                    "site_name": "测试网文站",
+                }
+            ).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(sync_req) as resp:
+            self.assertEqual(resp.status, 200)
+
+        # 2. 上传原版 EPUB（不传 mode，默认走原版直存）
+        epub_path = os.path.join(self.tmpdir.name, "raw.epub")
+        _build_epub_bytes(
+            epub_path,
+            title="深入理解计算机系统",
+            epub_version="3",
+            chapters=[
+                ("cover.xhtml", "封面", '<img src="cover.jpg" alt="cover"/>'),
+                ("ch1.xhtml", "第1章 漫游", "<h1>漫游</h1><p>Hello EPUB</p>"),
+                ("ch2.xhtml", "第2章 信息", "<h1>信息</h1><p>Binary bits</p>"),
+            ],
+        )
+        with open(epub_path, "rb") as fp:
+            epub_bytes = fp.read()
+
+        qs = urllib.parse.urlencode(
+            {
+                "filename": "csapp.epub",
+                "book_title": "深入理解计算机系统",
+                "book_id": "csapp123",
+                "author": "Randal E. Bryant",
+                "site_name": "Z-Library",
+            }
+        )
+        req = urllib.request.Request(
+            self._url(f"/api/import/ebook?{qs}"),
+            data=epub_bytes,
+            headers={"Content-Type": "application/octet-stream"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req) as resp:
+            self.assertEqual(resp.status, 200)
+            res = json.loads(resp.read().decode("utf-8"))
+
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["book_key"], "zlib::csapp123")
+        self.assertEqual(res["book_format"], "epub")
+        self.assertEqual(res["epub_size"], len(epub_bytes))
+        self.assertEqual(res["epub_chapter_count"], 3)
+
+        # 3. 校验 /api/books 两本书各自 format 正确
+        with urllib.request.urlopen(self._url("/api/books")) as resp:
+            books = json.loads(resp.read().decode("utf-8"))["books"]
+        by_key = {b["book_key"]: b for b in books}
+        self.assertEqual(by_key["zlib::csapp123"]["book_format"], "epub")
+        self.assertEqual(by_key["zlib::csapp123"]["is_complete"], 1)
+        text_book = next(b for k, b in by_key.items() if k != "zlib::csapp123")
+        self.assertEqual(text_book["book_format"], "text")
+        self.assertEqual(text_book["cache_count"], 1)
+
+        # 4. 校验 /api/epub/meta
+        with urllib.request.urlopen(
+            self._url("/api/epub/meta?" + urllib.parse.urlencode({"key": "zlib::csapp123"}))
+        ) as resp:
+            meta_res = json.loads(resp.read().decode("utf-8"))
+        self.assertTrue(meta_res["ok"])
+        self.assertEqual(len(meta_res["meta"]["spine"]), 3)
+        self.assertEqual(len(meta_res["meta"]["toc"]), 3)
+        self.assertEqual(meta_res["meta"]["toc"][1]["title"], "第1章 漫游")
+
+        # 5. 校验 /api/epub/file 全量与 Range 下载
+        with urllib.request.urlopen(
+            self._url("/api/epub/file?" + urllib.parse.urlencode({"key": "zlib::csapp123"}))
+        ) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.read(), epub_bytes)
+
+        range_req = urllib.request.Request(
+            self._url("/api/epub/file?" + urllib.parse.urlencode({"key": "zlib::csapp123"})),
+            headers={"Range": "bytes=0-15"},
+        )
+        with urllib.request.urlopen(range_req) as resp:
+            self.assertEqual(resp.status, 206)
+            self.assertEqual(resp.read(), epub_bytes[:16])
+
+        # 6. 校验 /api/epub/progress 读写
+        prog_req = urllib.request.Request(
+            self._url("/api/epub/progress"),
+            data=json.dumps(
+                {
+                    "book_key": "zlib::csapp123",
+                    "spine_index": 2,
+                    "chapter_href": "OEBPS/ch2.xhtml",
+                    "chapter_title": "第2章 信息",
+                    "scroll_ratio": 0.42,
+                }
+            ).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(prog_req) as resp:
+            self.assertEqual(resp.status, 200)
+
+        with urllib.request.urlopen(
+            self._url("/api/epub/progress?" + urllib.parse.urlencode({"key": "zlib::csapp123"}))
+        ) as resp:
+            prog_res = json.loads(resp.read().decode("utf-8"))
+        self.assertEqual(prog_res["progress"]["spine_index"], 2)
+        self.assertAlmostEqual(prog_res["progress"]["scroll_ratio"], 0.42, places=3)
+
+        # 7. PWA /read 提示请在 iOS App 打开原版 EPUB
+        with urllib.request.urlopen(
+            self._url("/read?" + urllib.parse.urlencode({"key": "zlib::csapp123"}))
+        ) as resp:
+            html_body = resp.read().decode("utf-8")
+        self.assertIn("原版 EPUB", html_body)
+
+        # 8. 删除后磁盘文件一并清理
+        saved_path = self.store.get_epub_file_path("zlib::csapp123")
+        self.assertIsNotNone(saved_path)
+        self.assertTrue(os.path.isfile(saved_path))
+        self.store.delete_book("zlib::csapp123")
+        self.assertFalse(os.path.exists(saved_path))
 
     def test_error_responses_and_temp_cleanup(self):
         before_tmps = set(glob.glob(os.path.join(tempfile.gettempdir(), "ncr_ebook_*")))

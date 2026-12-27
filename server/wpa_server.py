@@ -24,6 +24,7 @@ if _THIS_DIR not in sys.path:
 
 import bark_notifier as bark_module  # noqa: E402
 import ebook_importer  # noqa: E402
+import epub_routes  # noqa: E402
 import pwa  # noqa: E402
 import vocab_module  # noqa: E402
 import vps_monitor  # noqa: E402
@@ -241,6 +242,9 @@ def make_handler(
                     },
                     head_only=head_only,
                 )
+                return
+
+            if epub_routes.handle_epub_get(self, parsed, qs, store=store, head_only=head_only):
                 return
 
             if parsed.path == "/api/book":
@@ -661,6 +665,9 @@ def make_handler(
                 self._send_json(200 if res.get("ok") else 400, res)
                 return
 
+            if epub_routes.handle_epub_post(self, parsed, params, store=store):
+                return
+
             if pwa.handle_pwa_post(self, parsed, params, store=store):
                 return
 
@@ -771,16 +778,30 @@ def make_handler(
                     self._send_json(400, {"ok": False, "error": "上传数据未接收完整"})
                     return
 
-                res = ebook_importer.import_ebook_into_store(
-                    store=store,
-                    file_path=tmp_path,
-                    filename=filename,
-                    book_title=book_title,
-                    book_id=book_id,
-                    author=author,
-                    site_name=site_name,
-                    catalog_url=catalog_url,
-                )
+                mode = (qs.get("mode", [""])[0] or "").strip().lower()
+                detected_ext = ebook_importer._detect_extension(tmp_path, filename)
+                if detected_ext == ".epub" and mode != "text":
+                    res = ebook_importer.import_epub_raw_into_store(
+                        store=store,
+                        file_path=tmp_path,
+                        filename=filename,
+                        book_title=book_title,
+                        book_id=book_id,
+                        author=author,
+                        site_name=site_name,
+                        catalog_url=catalog_url,
+                    )
+                else:
+                    res = ebook_importer.import_ebook_into_store(
+                        store=store,
+                        file_path=tmp_path,
+                        filename=filename,
+                        book_title=book_title,
+                        book_id=book_id,
+                        author=author,
+                        site_name=site_name,
+                        catalog_url=catalog_url,
+                    )
                 self._send_json(200, res)
             except (ValueError, zipfile.BadZipFile) as exc:
                 msg = str(exc) if isinstance(exc, ValueError) else "EPUB 文件损坏或不是有效的压缩包"

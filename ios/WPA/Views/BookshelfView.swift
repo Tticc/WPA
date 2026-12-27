@@ -3,12 +3,15 @@ import SwiftUI
 private struct ReaderDestination: Identifiable, Hashable {
     let book: Book
     let chapterUrl: String
-    var id: String { "\(book.bookKey)#\(chapterUrl)" }
+    var epubHref: String? = nil
+    var epubFragment: String = ""
+    var id: String { "\(book.bookKey)#\(epubHref ?? chapterUrl)#\(epubFragment)" }
 }
 
 struct BookshelfView: View {
     @EnvironmentObject private var settings: ReaderSettings
     @EnvironmentObject private var localStore: LocalStore
+    @EnvironmentObject private var epubStore: EpubLocalStore
     @EnvironmentObject private var speech: SpeechManager
     @EnvironmentObject private var notifier: NotificationManager
 
@@ -187,14 +190,33 @@ struct BookshelfView: View {
                 }
             }
             .navigationDestination(item: $activeDestination) { dest in
-                ReaderView(book: dest.book, initialChapterUrl: dest.chapterUrl)
+                if dest.book.isEpub {
+                    EpubReaderView(
+                        book: dest.book,
+                        initialHref: dest.epubHref,
+                        initialFragment: dest.epubFragment
+                    )
+                } else {
+                    ReaderView(book: dest.book, initialChapterUrl: dest.chapterUrl)
+                }
             }
             .onChange(of: activeDestination) { _, dest in
                 notifier.isTabBarHidden = (dest != nil)
             }
             .sheet(item: $tocBook) { book in
-                TOCView(book: book, currentChapterUrl: book.chapterUrl) { meta in
-                    activeDestination = ReaderDestination(book: book, chapterUrl: meta.chapterUrl)
+                if book.isEpub {
+                    EpubBookTOCSheet(book: book) { item in
+                        activeDestination = ReaderDestination(
+                            book: book,
+                            chapterUrl: "",
+                            epubHref: item.href,
+                            epubFragment: item.fragment
+                        )
+                    }
+                } else {
+                    TOCView(book: book, currentChapterUrl: book.chapterUrl) { meta in
+                        activeDestination = ReaderDestination(book: book, chapterUrl: meta.chapterUrl)
+                    }
                 }
             }
             .onChange(of: zlibService.agentImportID) { _, _ in
@@ -216,7 +238,11 @@ struct BookshelfView: View {
             ) {
                 Button("仅清理本机离线缓存") {
                     if let b = bookToDelete {
-                        localStore.clearBookLocalCache(bookKey: b.bookKey)
+                        if b.isEpub {
+                            epubStore.clearEpub(bookKey: b.bookKey)
+                        } else {
+                            localStore.clearBookLocalCache(bookKey: b.bookKey)
+                        }
                         toastMessage = "已清理《\(b.bookTitle)》本机缓存"
                     }
                 }
@@ -234,6 +260,7 @@ struct BookshelfView: View {
                     if !cached.isEmpty {
                         books = cached
                         localStore.refreshCacheCounts(for: cached)
+                        epubStore.refreshStats(for: cached)
                     }
                 }
                 await refreshBooks()
@@ -246,6 +273,8 @@ struct BookshelfView: View {
         let localCount = localStore.cachedCountByBook[book.bookKey] ?? 0
         let dlText = localStore.downloadProgressByBook[book.bookKey]
         let localProg = localStore.loadLocalProgress(bookKey: book.bookKey)
+        let epubLocalReady = book.isEpub && epubStore.hasLocalEpub(bookKey: book.bookKey)
+        let epubProg = book.isEpub ? epubStore.loadProgress(bookKey: book.bookKey) : nil
 
         VStack(alignment: .leading, spacing: 8) {
             Text(book.bookTitle)
@@ -264,7 +293,18 @@ struct BookshelfView: View {
                         .clipShape(Capsule())
                         .fixedSize()
                 }
-                if book.isFinished {
+                if book.isEpub {
+                    Text("EPUB")
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(AppTheme.softPillBackground)
+                        .foregroundStyle(AppTheme.positiveText)
+                        .overlay(Capsule().stroke(AppTheme.softPillBorder, lineWidth: 1))
+                        .clipShape(Capsule())
+                        .fixedSize()
+                }
+                if book.isFinished && !book.isEpub {
                     Text("已完结")
                         .font(.caption2.weight(.semibold))
                         .padding(.horizontal, 6)
@@ -274,7 +314,9 @@ struct BookshelfView: View {
                         .clipShape(Capsule())
                         .fixedSize()
                 }
-                Text(localProg?.chapterTitle ?? (book.chapterTitle.isEmpty ? "尚未阅读" : book.chapterTitle))
+                Text(book.isEpub
+                     ? (epubProg?.chapterTitle.isEmpty == false ? epubProg!.chapterTitle : (book.chapterTitle.isEmpty ? "尚未阅读" : book.chapterTitle))
+                     : (localProg?.chapterTitle ?? (book.chapterTitle.isEmpty ? "尚未阅读" : book.chapterTitle)))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -293,19 +335,21 @@ struct BookshelfView: View {
                     }
                     Text("\(book.cacheCount) 章")
                     Text("·")
-                    Text(book.formattedWords)
+                    Text(book.isEpub
+                         ? (book.formattedEpubSize.isEmpty ? "原版" : book.formattedEpubSize)
+                         : book.formattedWords)
                 }
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
 
                 Spacer(minLength: 8)
 
-                Text("本机 \(localCount) 章")
+                Text(book.isEpub ? (epubLocalReady ? "本机已离线" : "未下载本机") : "本机 \(localCount) 章")
                     .font(.caption2.weight(.medium))
-                    .foregroundStyle(localCount > 0 ? AppTheme.badgeText : AppTheme.secondaryText)
+                    .foregroundStyle((book.isEpub ? epubLocalReady : localCount > 0) ? AppTheme.badgeText : AppTheme.secondaryText)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2)
-                    .background(localCount > 0 ? AppTheme.lemonBadgeBackground : AppTheme.unselectedFill)
+                    .background((book.isEpub ? epubLocalReady : localCount > 0) ? AppTheme.lemonBadgeBackground : AppTheme.unselectedFill)
                     .clipShape(Capsule())
                     .lineLimit(1)
                     .fixedSize()
@@ -366,10 +410,10 @@ struct BookshelfView: View {
                 Button {
                     Task { await downloadBookOffline(book) }
                 } label: {
-                    let isAllCached = localCount >= book.cacheCount && book.cacheCount > 0
+                    let isAllCached = book.isEpub ? epubLocalReady : (localCount >= book.cacheCount && book.cacheCount > 0)
                     HStack(spacing: 4) {
                         Image(systemName: isAllCached ? "checkmark.circle.fill" : "arrow.down.circle")
-                        Text(isAllCached ? "已全本" : "全本")
+                        Text(book.isEpub ? (isAllCached ? "已离线" : "下载") : (isAllCached ? "已全本" : "全本"))
                     }
                     .font(.subheadline.weight(.medium))
                     .lineLimit(1)
@@ -381,7 +425,7 @@ struct BookshelfView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 10))
                 }
                 .buttonStyle(.plain)
-                .disabled(dlText != nil || book.cacheCount == 0)
+                .disabled(book.isEpub ? epubLocalReady : (dlText != nil || book.cacheCount == 0))
             }
         }
         .padding(.vertical, 6)
@@ -514,11 +558,19 @@ struct BookshelfView: View {
             serverBaseURL: settings.normalizedBaseURL
         ) { res in
             await refreshBooks()
-            toastMessage = "已入库《\(res.bookTitle)》（\(res.cacheCount) 章），可点击「全本」按需离线缓存"
+            if res.bookFormat.lowercased() == "epub" {
+                toastMessage = "已导入原版 EPUB《\(res.bookTitle)》（\(res.cacheCount) 章），本机已离线可读"
+            } else {
+                toastMessage = "已入库《\(res.bookTitle)》（\(res.cacheCount) 章），可点击「全本」按需离线缓存"
+            }
         }
     }
 
     private func openBookForReading(_ book: Book) {
+        if book.isEpub {
+            activeDestination = ReaderDestination(book: book, chapterUrl: "")
+            return
+        }
         let localProg = localStore.loadLocalProgress(bookKey: book.bookKey)
         let targetUrl: String
         if let lp = localProg, localStore.hasChapter(bookKey: book.bookKey, chapterUrl: lp.chapterUrl) {
@@ -543,6 +595,7 @@ struct BookshelfView: View {
                 guard refreshID == id else { return }
                 books = list
                 localStore.saveBooksSnapshot(list)
+                epubStore.refreshStats(for: list)
                 isOnline = true
                 toastMessage = ""
                 await localStore.flushPendingProgress(baseURL: settings.normalizedBaseURL)
@@ -566,6 +619,22 @@ struct BookshelfView: View {
     }
 
     private func downloadBookOffline(_ book: Book) async {
+        if book.isEpub {
+            do {
+                let tempURL = try await APIClient.shared.downloadEpubFile(
+                    baseURL: settings.normalizedBaseURL,
+                    bookKey: book.bookKey
+                )
+                defer { try? FileManager.default.removeItem(at: tempURL) }
+                try epubStore.saveImportedEpub(bookKey: book.bookKey, from: tempURL)
+                _ = try? await epubStore.ensureUnpacked(bookKey: book.bookKey)
+                epubStore.refreshStats(for: books)
+                toastMessage = "《\(book.bookTitle)》原版 EPUB 已离线保存到本机"
+            } catch {
+                toastMessage = "下载 EPUB 失败：\(error.localizedDescription)"
+            }
+            return
+        }
         do {
             let count = try await localStore.downloadEntireBook(baseURL: settings.normalizedBaseURL, book: book)
             toastMessage = count > 0 ? "《\(book.bookTitle)》新增离线 \(count) 章（永久保留）" : "《\(book.bookTitle)》已全部在本机离线"
@@ -587,6 +656,7 @@ struct BookshelfView: View {
         do {
             try await APIClient.shared.deleteBook(baseURL: settings.normalizedBaseURL, bookKey: book.bookKey)
             localStore.clearBookLocalCache(bookKey: book.bookKey)
+            epubStore.clearEpub(bookKey: book.bookKey)
             await refreshBooks()
             toastMessage = "已删除《\(book.bookTitle)》"
         } catch {

@@ -74,6 +74,7 @@ struct EbookImportResponse: Codable {
     let bookTitle: String
     let cacheCount: Int
     let totalChars: Int
+    let bookFormat: String
     let error: String
 
     enum CodingKeys: String, CodingKey {
@@ -82,6 +83,7 @@ struct EbookImportResponse: Codable {
         case bookTitle = "book_title"
         case cacheCount = "cache_count"
         case totalChars = "total_chars"
+        case bookFormat = "book_format"
         case error
     }
 
@@ -92,6 +94,7 @@ struct EbookImportResponse: Codable {
         bookTitle = try c.decodeIfPresent(String.self, forKey: .bookTitle) ?? ""
         cacheCount = try c.decodeIfPresent(Int.self, forKey: .cacheCount) ?? 0
         totalChars = try c.decodeIfPresent(Int.self, forKey: .totalChars) ?? 0
+        bookFormat = try c.decodeIfPresent(String.self, forKey: .bookFormat) ?? ""
         error = try c.decodeIfPresent(String.self, forKey: .error) ?? ""
     }
 }

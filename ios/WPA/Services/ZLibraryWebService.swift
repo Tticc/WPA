@@ -574,6 +574,10 @@ final class ZLibraryWebService: NSObject, ObservableObject, WKNavigationDelegate
                     siteName: "Z-Library", catalogURL: item.detailURL
                 )
                 guard response.ok else { throw ZLibraryServiceError.upload }
+                if response.bookFormat.lowercased() == "epub", !response.bookKey.isEmpty {
+                    // 原版 EPUB 上传成功后顺手保存在本机，打开即离线可读
+                    try? EpubLocalStore.shared.saveImportedEpub(bookKey: response.bookKey, from: file)
+                }
                 release(op)
                 if op.agent { agentImportID = UUID() }
                 op.onImport?(.success(response))

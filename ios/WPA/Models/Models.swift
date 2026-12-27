@@ -18,10 +18,23 @@ struct Book: Identifiable, Codable, Hashable {
     var hasCache: Int
     var latestCachedUrl: String
     var isComplete: Int
+    var bookFormat: String = "text"
+    var epubSize: Int = 0
+    var epubChapterCount: Int = 0
 
     var id: String { bookKey }
     var isPinned: Bool { pinned != 0 }
     var isFinished: Bool { isComplete != 0 }
+    var isEpub: Bool { bookFormat.lowercased() == "epub" }
+
+    var formattedEpubSize: String {
+        guard epubSize > 0 else { return "" }
+        let mb = Double(epubSize) / (1024.0 * 1024.0)
+        if mb < 0.1 {
+            return "\(max(1, epubSize / 1024)) KB"
+        }
+        return String(format: "%.1f MB", mb)
+    }
 
     var formattedWords: String {
         let wan = Double(totalChars) / 10000.0
@@ -56,6 +69,9 @@ struct Book: Identifiable, Codable, Hashable {
         case hasCache = "has_cache"
         case latestCachedUrl = "latest_cached_url"
         case isComplete = "is_complete"
+        case bookFormat = "book_format"
+        case epubSize = "epub_size"
+        case epubChapterCount = "epub_chapter_count"
     }
 
     init(from decoder: Decoder) throws {
@@ -73,6 +89,9 @@ struct Book: Identifiable, Codable, Hashable {
         hasCache = try c.decodeIfPresent(Int.self, forKey: .hasCache) ?? 0
         latestCachedUrl = try c.decodeIfPresent(String.self, forKey: .latestCachedUrl) ?? ""
         isComplete = try c.decodeIfPresent(Int.self, forKey: .isComplete) ?? 0
+        bookFormat = try c.decodeIfPresent(String.self, forKey: .bookFormat) ?? "text"
+        epubSize = try c.decodeIfPresent(Int.self, forKey: .epubSize) ?? 0
+        epubChapterCount = try c.decodeIfPresent(Int.self, forKey: .epubChapterCount) ?? 0
     }
 }
 
