@@ -24,6 +24,8 @@ struct EpubReaderView: View {
     @State private var showTOC: Bool = false
     @State private var showSettings: Bool = false
     @State private var previewImageURL: URL?
+    @State private var scrollForwardToken: Int = 0
+    @State private var userInteracted: Bool = false
 
     @State private var syncTask: Task<Void, Never>?
 
@@ -82,10 +84,12 @@ struct EpubReaderView: View {
                     initialFragment: pendingFragment,
                     hasPrev: currentSpineIndex > 0,
                     hasNext: meta.map { currentSpineIndex < $0.spine.count - 1 } ?? false,
-                    onTap: {
-                        withAnimation(.easeInOut(duration: 0.2)) { showBars.toggle() }
+                    scrollForwardToken: scrollForwardToken,
+                    onTap: { ratioY in
+                        handleReaderTap(ratioY: ratioY)
                     },
                     onProgress: { ratio in
+                        userInteracted = true
                         currentScrollRatio = ratio
                         scheduleProgressSave()
                     },
@@ -303,6 +307,8 @@ struct EpubReaderView: View {
                             .foregroundStyle(AppTheme.secondaryText)
                     }
                     Slider(value: $settings.horizontalPadding, in: 12...36, step: 2)
+
+                    Toggle("点击下半屏向下翻页", isOn: $settings.tapToPage)
                 }
             }
             .navigationTitle("EPUB 排版设置")
@@ -318,10 +324,10 @@ struct EpubReaderView: View {
     // MARK: - 加载与导航
 
     private func prepareAndOpen() async {
-        isLoading = true
         errorMessage = ""
         do {
             if !epubStore.hasLocalEpub(bookKey: book.bookKey) {
+                isLoading = true
                 statusText = "正在从 VPS 下载 EPUB…"
                 let tempURL = try await APIClient.shared.downloadEpubFile(
                     baseURL: settings.normalizedBaseURL,
@@ -331,11 +337,18 @@ struct EpubReaderView: View {
                 try epubStore.saveImportedEpub(bookKey: book.bookKey, from: tempURL)
             }
 
-            statusText = "正在解包章节资源…"
-            let unpacked = try await epubStore.ensureUnpacked(bookKey: book.bookKey)
+            let unpacked: URL
+            if epubStore.hasUnpackedReady(bookKey: book.bookKey) {
+                unpacked = epubStore.unpackedDirURL(for: book.bookKey)
+            } else {
+                isLoading = true
+                statusText = "正在解包章节资源…"
+                unpacked = try await epubStore.ensureUnpacked(bookKey: book.bookKey)
+            }
 
             var loadedMeta = epubStore.loadMeta(bookKey: book.bookKey)
             if loadedMeta == nil {
+                isLoading = true
                 statusText = "正在读取目录…"
                 let remoteMeta = try await APIClient.shared.fetchEpubMeta(
                     baseURL: settings.normalizedBaseURL,
@@ -348,47 +361,80 @@ struct EpubReaderView: View {
                 throw EpubZipError.invalidArchive("目录为空")
             }
 
-            // 合并本地与云端进度
-            var chosen = epubStore.loadProgress(bookKey: book.bookKey)
-            if let remoteProg = try? await APIClient.shared.fetchEpubProgress(
-                baseURL: settings.normalizedBaseURL,
-                bookKey: book.bookKey
-            ) {
-                if chosen == nil || remoteProg.updatedAt > (chosen?.updatedAt ?? 0) {
-                    chosen = remoteProg
-                    epubStore.saveProgress(remoteProg)
-                }
-            }
-
+            let localProg = epubStore.loadProgress(bookKey: book.bookKey)
             self.meta = finalMeta
             self.unpackedRoot = unpacked
-
-            if let href = initialHref, !href.isEmpty,
-               let idx = finalMeta.spine.firstIndex(where: { $0.href == href }) {
-                currentSpineIndex = idx
-                pendingFragment = initialFragment
-                pendingRestoreRatio = 0
-            } else if let chosen, chosen.spineIndex < finalMeta.spine.count {
-                currentSpineIndex = chosen.spineIndex
-                pendingFragment = ""
-                pendingRestoreRatio = chosen.scrollRatio
-                currentScrollRatio = chosen.scrollRatio
-            } else {
-                currentSpineIndex = 0
-                pendingFragment = ""
-                pendingRestoreRatio = 0
-            }
+            applyInitialPosition(meta: finalMeta, progress: localProg)
             isLoading = false
+
+            // 后台静默核对云端进度，不阻塞本地秒开
+            let baseURL = settings.normalizedBaseURL
+            let bookKey = book.bookKey
+            let hasExplicitTarget = !(initialHref ?? "").isEmpty
+            Task {
+                guard let remoteProg = try? await APIClient.shared.fetchEpubProgress(
+                    baseURL: baseURL,
+                    bookKey: bookKey
+                ) else { return }
+                let localUpdated = localProg?.updatedAt ?? 0
+                if remoteProg.updatedAt > localUpdated {
+                    epubStore.saveProgress(remoteProg)
+                    if !userInteracted && !hasExplicitTarget && remoteProg.spineIndex < finalMeta.spine.count {
+                        currentSpineIndex = remoteProg.spineIndex
+                        pendingFragment = ""
+                        pendingRestoreRatio = remoteProg.scrollRatio
+                        currentScrollRatio = remoteProg.scrollRatio
+                    }
+                }
+            }
         } catch {
             errorMessage = error.localizedDescription
             isLoading = false
         }
     }
 
+    private func applyInitialPosition(meta: EpubMeta, progress: EpubProgress?) {
+        if let href = initialHref, !href.isEmpty,
+           let idx = meta.spine.firstIndex(where: { $0.href == href }) {
+            currentSpineIndex = idx
+            pendingFragment = initialFragment
+            pendingRestoreRatio = 0
+            currentScrollRatio = 0
+        } else if let progress, progress.spineIndex < meta.spine.count {
+            currentSpineIndex = progress.spineIndex
+            pendingFragment = ""
+            pendingRestoreRatio = progress.scrollRatio
+            currentScrollRatio = progress.scrollRatio
+        } else {
+            currentSpineIndex = 0
+            pendingFragment = ""
+            pendingRestoreRatio = 0
+            currentScrollRatio = 0
+        }
+    }
+
+    private func handleReaderTap(ratioY: Double) {
+        if showBars {
+            withAnimation(.easeInOut(duration: 0.18)) {
+                showBars = false
+            }
+            return
+        }
+        if !settings.tapToPage || ratioY < 0.40 {
+            withAnimation(.easeInOut(duration: 0.18)) {
+                showBars = true
+            }
+            return
+        }
+        userInteracted = true
+        scrollForwardToken &+= 1
+    }
+
     private func moveChapter(delta: Int) {
         guard let meta else { return }
         let next = currentSpineIndex + delta
         guard next >= 0 && next < meta.spine.count else { return }
+        userInteracted = true
         pendingFragment = ""
         pendingRestoreRatio = 0
         currentScrollRatio = 0
@@ -399,6 +445,7 @@ struct EpubReaderView: View {
     private func jumpTo(href: String, fragment: String) {
         guard let meta else { return }
         if let idx = meta.spine.firstIndex(where: { $0.href == href }) {
+            userInteracted = true
             pendingFragment = fragment
             pendingRestoreRatio = 0
             currentScrollRatio = 0
@@ -417,6 +464,7 @@ struct EpubReaderView: View {
                 let rel = String(raw.dropFirst(prefix.count))
                 let frag = url.fragment ?? ""
                 if let idx = meta.spine.firstIndex(where: { $0.href == rel || $0.href.lowercased() == rel.lowercased() }) {
+                    userInteracted = true
                     pendingFragment = frag
                     pendingRestoreRatio = 0
                     currentScrollRatio = 0
@@ -465,7 +513,8 @@ private struct EpubWebView: UIViewRepresentable {
     let initialFragment: String
     let hasPrev: Bool
     let hasNext: Bool
-    let onTap: () -> Void
+    let scrollForwardToken: Int
+    let onTap: (Double) -> Void
     let onProgress: (Double) -> Void
     let onImageTap: (URL) -> Void
     let onLinkTap: (URL) -> Void
@@ -516,6 +565,10 @@ private struct EpubWebView: UIViewRepresentable {
             context.coordinator.lastStyle = style
             webView.evaluateJavaScript("window.__wpaApplyStyle && window.__wpaApplyStyle(\(style.cssVariablesJSArgument));")
         }
+        if context.coordinator.lastScrollToken != scrollForwardToken {
+            context.coordinator.lastScrollToken = scrollForwardToken
+            webView.evaluateJavaScript("window.__wpaScrollPageForward && window.__wpaScrollPageForward();")
+        }
     }
 
     static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
@@ -527,10 +580,12 @@ private struct EpubWebView: UIViewRepresentable {
         var schemeHandler: EpubSchemeHandler?
         var loadedHref: String = ""
         var lastStyle: EpubStyleConfig?
+        var lastScrollToken: Int
 
         init(parent: EpubWebView) {
             self.parent = parent
             self.lastStyle = parent.style
+            self.lastScrollToken = parent.scrollForwardToken
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -538,7 +593,8 @@ private struct EpubWebView: UIViewRepresentable {
                   let type = body["type"] as? String else { return }
             switch type {
             case "tap":
-                parent.onTap()
+                let ratioY = (body["ratioY"] as? NSNumber)?.doubleValue ?? 0.5
+                parent.onTap(ratioY)
             case "progress":
                 if let ratio = (body["ratio"] as? NSNumber)?.doubleValue {
                     parent.onProgress(ratio)

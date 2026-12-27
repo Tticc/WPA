@@ -56,6 +56,11 @@ final class EpubLocalStore: ObservableObject {
         return fm.fileExists(atPath: unpackedDirURL(for: bookKey).path, isDirectory: &isDir) && isDir.boolValue
     }
 
+    func hasUnpackedReady(bookKey: String) -> Bool {
+        let marker = unpackedDirURL(for: bookKey).appendingPathComponent(".ready")
+        return fm.fileExists(atPath: marker.path)
+    }
+
     func saveImportedEpub(bookKey: String, from tempURL: URL) throws {
         let dir = bookDir(for: bookKey)
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)

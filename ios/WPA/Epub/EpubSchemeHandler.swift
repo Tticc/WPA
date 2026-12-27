@@ -396,6 +396,14 @@ final class EpubSchemeHandler: NSObject, WKURLSchemeHandler {
             if (cfg.lh) r.setProperty('--wpa-lh', String(cfg.lh));
             if (cfg.px) r.setProperty('--wpa-px', cfg.px + 'px');
           };
+          window.__wpaScrollPageForward = function() {
+            var maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+            if (window.scrollY >= maxScroll - 8) return false;
+            var step = Math.round(window.innerHeight * 0.86);
+            var target = Math.min(maxScroll, window.scrollY + step);
+            window.scrollTo({ top: target, behavior: 'smooth' });
+            return true;
+          };
           window.addEventListener('scroll', function() {
             clearTimeout(timer);
             timer = setTimeout(reportProgress, 240);
@@ -435,7 +443,8 @@ final class EpubSchemeHandler: NSObject, WKURLSchemeHandler {
             }
             var sel = window.getSelection ? String(window.getSelection()) : '';
             if (sel && sel.trim().length > 0) return;
-            post({ type: 'tap' });
+            var ratioY = ev.clientY / Math.max(1, window.innerHeight);
+            post({ type: 'tap', ratioY: ratioY });
           });
           function restorePosition() {
             var frag = \(safeFrag)[0] || '';
