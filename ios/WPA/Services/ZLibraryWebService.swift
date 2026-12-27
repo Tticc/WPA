@@ -571,7 +571,7 @@ final class ZLibraryWebService: NSObject, ObservableObject, WKNavigationDelegate
                 let response = try await APIClient.shared.uploadEbook(
                     baseURL: op.server, fileURL: file, filename: op.filename,
                     bookTitle: item.title, bookId: item.bookId, author: item.author,
-                    siteName: "Z-Library", catalogURL: item.detailURL
+                    siteName: "Z-Library", catalogURL: item.detailURL, year: item.year
                 )
                 guard response.ok else { throw ZLibraryServiceError.upload }
                 if response.bookFormat.lowercased() == "epub", !response.bookKey.isEmpty {

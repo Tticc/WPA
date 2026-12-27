@@ -526,7 +526,11 @@ struct EpubReaderView: View {
         epubStore.saveProgress(prog)
         let baseURL = settings.normalizedBaseURL
         Task {
-            try? await APIClient.shared.syncEpubProgress(baseURL: baseURL, progress: prog)
+            do {
+                try await APIClient.shared.syncEpubProgress(baseURL: baseURL, progress: prog)
+            } catch {
+                epubStore.queuePendingProgress(prog)
+            }
         }
     }
 }

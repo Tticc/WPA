@@ -492,3 +492,131 @@ class EbookImportTest(unittest.TestCase):
 
         after_tmps = set(glob.glob(os.path.join(tempfile.gettempdir(), "ncr_ebook_*")))
         self.assertEqual(before_tmps, after_tmps)
+
+    def test_epub_metadata_cover_and_manual_overrides(self):
+        # 1. 分类归一化与噪音过滤
+        self.assertEqual(ebook_importer.normalize_epub_category(["Calibre", "2024", "Science Fiction"]), "科幻奇幻")
+        self.assertEqual(ebook_importer.normalize_epub_category(["计算机", "编程"]), "计算机")
+        self.assertEqual(ebook_importer.normalize_epub_category(["General", "Unknown", "ebook"]), "")
+
+        # 2. 构造带 cover、dc:subject、dc:date 与中英文正文的 EPUB
+        with tempfile.TemporaryDirectory() as td:
+            epub_path = os.path.join(td, "rich.epub")
+            cover_jpg = b"\xff\xd8\xff\xe0" + b"JFIF_COVER_BYTES" * 10
+            container_xml = (
+                '<?xml version="1.0" encoding="utf-8"?>'
+                '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+                '<rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>'
+                "</container>"
+            )
+            opf_xml = (
+                '<?xml version="1.0" encoding="utf-8"?>'
+                '<package xmlns="http://www.idpf.org/2007/opf" version="3.0">'
+                '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+                "<dc:title>明朝那些事儿</dc:title>"
+                "<dc:creator>当年明月</dc:creator>"
+                "<dc:date>2006-09-01</dc:date>"
+                "<dc:subject>Calibre</dc:subject>"
+                "<dc:subject>中国历史</dc:subject>"
+                "</metadata>"
+                "<manifest>"
+                '<item id="cov" href="Images/cover.jpg" media-type="image/jpeg" properties="cover-image"/>'
+                '<item id="c1" href="Text/ch1.xhtml" media-type="application/xhtml+xml"/>'
+                "</manifest>"
+                '<spine><itemref idref="c1"/></spine>'
+                "</package>"
+            )
+            ch1 = "<html><body><h1>第一章</h1><p>朱元璋起兵于凤阳，hello world 2026。</p></body></html>"
+            with zipfile.ZipFile(epub_path, "w") as zf:
+                zf.writestr("META-INF/container.xml", container_xml)
+                zf.writestr("OEBPS/content.opf", opf_xml)
+                zf.writestr("OEBPS/Images/cover.jpg", cover_jpg)
+                zf.writestr("OEBPS/Text/ch1.xhtml", ch1)
+
+            with open(epub_path, "rb") as fp:
+                epub_bytes = fp.read()
+
+        qs = urllib.parse.urlencode(
+            {
+                "filename": "rich.epub",
+                "book_id": "ming001",
+                "site_name": "Z-Library",
+            }
+        )
+        req = urllib.request.Request(
+            self._url(f"/api/import/ebook?{qs}"),
+            data=epub_bytes,
+            headers={"Content-Type": "application/octet-stream"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req) as resp:
+            res = json.loads(resp.read().decode("utf-8"))
+        self.assertTrue(res["ok"])
+        book = res["book"]
+        self.assertEqual(book["author"], "当年明月")
+        self.assertEqual(book["published_year"], "2006")
+        self.assertEqual(book["category"], "历史")
+        self.assertEqual(book["category_source"], "epub")
+        self.assertGreater(book["word_count"], 10)
+        created_at_orig = book["created_at"]
+        self.assertGreater(created_at_orig, 0)
+
+        # 3. 校验封面接口
+        with urllib.request.urlopen(
+            self._url("/api/epub/cover?" + urllib.parse.urlencode({"key": "zlib::ming001"}))
+        ) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.headers.get("Content-Type"), "image/jpeg")
+            self.assertEqual(resp.read(), cover_jpg)
+
+        # 4. 手动修改分类 + 标记已读完，并写入阅读进度
+        meta_req = urllib.request.Request(
+            self._url("/api/book/meta"),
+            data=json.dumps(
+                {"book_key": "zlib::ming001", "category": "社会文化", "read_finished": True}
+            ).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(meta_req) as resp:
+            meta_res = json.loads(resp.read().decode("utf-8"))
+        self.assertEqual(meta_res["book"]["category"], "社会文化")
+        self.assertEqual(meta_res["book"]["category_source"], "manual")
+        self.assertEqual(meta_res["book"]["read_finished"], 1)
+
+        prog_req = urllib.request.Request(
+            self._url("/api/epub/progress"),
+            data=json.dumps(
+                {
+                    "book_key": "zlib::ming001",
+                    "spine_index": 0,
+                    "chapter_href": "OEBPS/Text/ch1.xhtml",
+                    "chapter_title": "第一章",
+                    "scroll_ratio": 0.55,
+                }
+            ).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        urllib.request.urlopen(prog_req).read()
+
+        # 5. list_books 返回 epub_progress
+        with urllib.request.urlopen(self._url("/api/books")) as resp:
+            books = json.loads(resp.read().decode("utf-8"))["books"]
+        hit = next(b for b in books if b["book_key"] == "zlib::ming001")
+        self.assertEqual(hit["epub_progress"]["scroll_ratio"], 0.55)
+        self.assertEqual(hit["category"], "社会文化")
+        self.assertEqual(hit["read_finished"], 1)
+
+        # 6. 重新导入绝不覆盖 manual 分类与 created_at
+        req2 = urllib.request.Request(
+            self._url(f"/api/import/ebook?{qs}"),
+            data=epub_bytes,
+            headers={"Content-Type": "application/octet-stream"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req2) as resp:
+            re_res = json.loads(resp.read().decode("utf-8"))
+        self.assertEqual(re_res["book"]["category"], "社会文化")
+        self.assertEqual(re_res["book"]["category_source"], "manual")
+        self.assertEqual(re_res["book"]["created_at"], created_at_orig)

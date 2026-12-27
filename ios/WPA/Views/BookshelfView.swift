@@ -8,6 +8,13 @@ private struct ReaderDestination: Identifiable, Hashable {
     var id: String { "\(book.bookKey)#\(epubHref ?? chapterUrl)#\(epubFragment)" }
 }
 
+private struct GroupRoute: Identifiable, Hashable {
+    let tab: BookshelfTab
+    let groupId: String
+    let fallbackTitle: String
+    var id: String { "\(tab.rawValue)::\(groupId)" }
+}
+
 struct BookshelfView: View {
     @EnvironmentObject private var settings: ReaderSettings
     @EnvironmentObject private var localStore: LocalStore
@@ -16,6 +23,7 @@ struct BookshelfView: View {
     @EnvironmentObject private var notifier: NotificationManager
 
     @State private var books: [Book] = []
+    @State private var selectedTab: BookshelfTab = .default
     @State private var searchText: String = ""
     @State private var isSearchExpanded: Bool = false
     @FocusState private var isSearchFocused: Bool
@@ -23,10 +31,18 @@ struct BookshelfView: View {
     @State private var isOnline: Bool = true
     @State private var toastMessage: String = ""
     @State private var activeDestination: ReaderDestination?
+    @State private var activeGroup: GroupRoute?
     @State private var tocBook: Book?
+    @State private var categoryBook: Book?
     @State private var bookToDelete: Book?
     @ObservedObject var zlibService: ZLibraryWebService
     @State private var refreshID = UUID()
+
+    private let gridColumns = [
+        GridItem(.flexible(), spacing: AppTheme.Spacing.sm),
+        GridItem(.flexible(), spacing: AppTheme.Spacing.sm),
+        GridItem(.flexible(), spacing: AppTheme.Spacing.sm)
+    ]
 
     private var trimmedSearchQuery: String {
         searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -38,111 +54,39 @@ struct BookshelfView: View {
         return books.filter {
             $0.bookTitle.localizedCaseInsensitiveContains(q) ||
             $0.chapterTitle.localizedCaseInsensitiveContains(q) ||
+            $0.author.localizedCaseInsensitiveContains(q) ||
             $0.siteName.localizedCaseInsensitiveContains(q)
         }
     }
 
+    private var offlineBookCount: Int {
+        books.filter { isBookOfflineReady($0) }.count
+    }
+
     var body: some View {
         NavigationStack {
-            List {
-                if !toastMessage.isEmpty {
-                    Section {
-                        Text(toastMessage)
-                            .font(.caption)
-                            .foregroundStyle(AppTheme.primaryText)
-                    }
-                    .listRowBackground(AppTheme.cardBackground)
-                }
-
-                if speech.isSpeaking {
-                    Section {
-                        HStack(spacing: 12) {
-                            Image(systemName: "headphones.circle.fill")
-                                .font(.title2)
-                                .foregroundStyle(AppTheme.toggleTint)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(speech.activeBookTitle)
-                                    .font(.caption.weight(.semibold))
-                                Text(speech.activeChapterTitle)
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                            Spacer()
-                            Button {
-                                speech.isPaused ? speech.resume() : speech.pause()
-                            } label: {
-                                Image(systemName: speech.isPaused ? "play.fill" : "pause.fill")
-                            }
-                            .buttonStyle(.bordered)
-                            Button {
-                                speech.stop()
-                            } label: {
-                                Image(systemName: "stop.fill")
-                            }
-                            .buttonStyle(.bordered)
-                        }
-                    }
-                    .listRowBackground(AppTheme.cardBackground)
-                }
-
+            Group {
                 if trimmedSearchQuery.isEmpty {
-                    if filteredBooks.isEmpty && !isLoading {
-                        VStack(spacing: 12) {
-                            Image(systemName: "books.vertical")
-                                .font(.largeTitle)
-                                .foregroundStyle(AppTheme.secondaryText)
-                            Text(books.isEmpty ? "书架暂无书籍\n请先在 iPhone Safari 用净读脚本存书到 VPS" : "没有匹配的书籍")
-                                .font(.subheadline)
-                                .foregroundStyle(AppTheme.secondaryText)
-                                .multilineTextAlignment(.center)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 48)
-                        .listRowSeparator(.hidden)
-                        .listRowBackground(Color.clear)
-                    }
-
-                    ForEach(filteredBooks) { book in
-                        bookCardRow(book: book)
-                            .listRowBackground(AppTheme.cardBackground)
-                    }
+                    bookshelfBrowseScrollView
                 } else {
-                    Section("书架已有 (\(filteredBooks.count))") {
-                        if filteredBooks.isEmpty {
-                            Text("当前书架暂无匹配书籍")
-                                .font(.subheadline)
-                                .foregroundStyle(AppTheme.secondaryText)
-                                .padding(.vertical, 6)
-                                .listRowBackground(AppTheme.cardBackground)
-                        } else {
-                            ForEach(filteredBooks) { book in
-                                bookCardRow(book: book)
-                                    .listRowBackground(AppTheme.cardBackground)
-                            }
-                        }
-                    }
-
-                    ZLibrarySearchSectionView(
-                        zlibService: zlibService,
-                        trimmedQuery: trimmedSearchQuery,
-                        isOnline: isOnline,
-                        existingBooks: books,
-                        onTriggerSearch: { triggerZLibrarySearch() },
-                        onDownload: { item in downloadZLibraryItem(item) },
-                        onOpenExistingBook: { book in openBookForReading(book) },
-                        onCopied: { message in toastMessage = message }
-                    )
+                    searchResultsListView
                 }
             }
-            .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
             .background { SeaSaltBackgroundView() }
-            .navigationTitle("小说书架")
+            .navigationTitle("书架")
             .scrollDismissesKeyboard(.interactively)
             .safeAreaInset(edge: .top, spacing: 0) {
                 if isSearchExpanded {
-                    topSearchBar
+                    BookshelfSearchBar(
+                        searchText: $searchText,
+                        isFocused: $isSearchFocused,
+                        onSubmit: { triggerZLibrarySearch() },
+                        onClear: {
+                            searchText = ""
+                            zlibService.resetSearch()
+                        },
+                        onCancel: { collapseSearch() }
+                    )
                 }
             }
             .refreshable {
@@ -163,7 +107,7 @@ struct BookshelfView: View {
                                 .lineLimit(1)
                                 .fixedSize(horizontal: true, vertical: false)
                         }
-                        .padding(.horizontal, 4)
+                        .padding(.horizontal, AppTheme.Spacing.xxs)
                         .fixedSize(horizontal: true, vertical: false)
                     }
                     .disabled(isLoading)
@@ -200,6 +144,20 @@ struct BookshelfView: View {
                     ReaderView(book: dest.book, initialChapterUrl: dest.chapterUrl)
                 }
             }
+            .navigationDestination(item: $activeGroup) { route in
+                let resolved = resolveGroup(for: route)
+                BookshelfGroupDetailView(
+                    title: resolved.title,
+                    books: resolved.books,
+                    onOpen: { openBookForReading($0) },
+                    onShowTOC: { tocBook = $0 },
+                    onDownload: { book in Task { await downloadBookOffline(book) } },
+                    onTogglePin: { book in Task { await togglePin(book) } },
+                    onEditCategory: { categoryBook = $0 },
+                    onToggleReadFinished: { book in Task { await toggleReadFinished(book) } },
+                    onDelete: { bookToDelete = $0 }
+                )
+            }
             .onChange(of: activeDestination) { _, dest in
                 notifier.isTabBarHidden = (dest != nil)
             }
@@ -219,12 +177,19 @@ struct BookshelfView: View {
                     }
                 }
             }
+            .sheet(item: $categoryBook) { book in
+                BookshelfCategorySheet(book: book) { newCat in
+                    Task { await saveBookCategory(book, category: newCat) }
+                }
+            }
             .onChange(of: zlibService.agentImportID) { _, _ in
                 Task { await refreshBooks() }
             }
             .onChange(of: notifier.returnToBookshelfToken) { _, token in
                 if token != nil {
                     tocBook = nil
+                    categoryBook = nil
+                    activeGroup = nil
                     activeDestination = nil
                 }
             }
@@ -240,6 +205,7 @@ struct BookshelfView: View {
                     if let b = bookToDelete {
                         if b.isEpub {
                             epubStore.clearEpub(bookKey: b.bookKey)
+                            BookshelfCoverCache.shared.invalidate(bookKey: b.bookKey)
                         } else {
                             localStore.clearBookLocalCache(bookKey: b.bookKey)
                         }
@@ -254,7 +220,6 @@ struct BookshelfView: View {
                 Button("取消", role: .cancel) {}
             }
             .task {
-                // 0ms 启动：先读本地快照，同时后台拉 VPS 更新与同步进度队列
                 if books.isEmpty {
                     let cached = localStore.loadBooksSnapshot()
                     if !cached.isEmpty {
@@ -268,256 +233,207 @@ struct BookshelfView: View {
         }
     }
 
-    @ViewBuilder
-    private func bookCardRow(book: Book) -> some View {
-        let localCount = localStore.cachedCountByBook[book.bookKey] ?? 0
-        let dlText = localStore.downloadProgressByBook[book.bookKey]
-        let localProg = localStore.loadLocalProgress(bookKey: book.bookKey)
-        let epubLocalReady = book.isEpub && epubStore.hasLocalEpub(bookKey: book.bookKey)
-        let epubProg = book.isEpub ? epubStore.loadProgress(bookKey: book.bookKey) : nil
+    // MARK: - 常规浏览态（6 滑栏 + 3 列封面 / 三级叠层文件夹）
 
-        VStack(alignment: .leading, spacing: 8) {
-            Text(book.bookTitle)
-                .font(.headline)
-                .fixedSize(horizontal: false, vertical: true)
-
-            HStack(alignment: .center, spacing: 6) {
-                if book.isPinned {
-                    Text("置顶")
-                        .font(.caption2.weight(.bold))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(AppTheme.softPillBackground)
-                        .foregroundStyle(AppTheme.primaryText)
-                        .overlay(Capsule().stroke(AppTheme.softPillBorder, lineWidth: 1))
-                        .clipShape(Capsule())
-                        .fixedSize()
+    private var bookshelfBrowseScrollView: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
+                if !toastMessage.isEmpty {
+                    BookshelfToastBanner(message: toastMessage)
+                        .padding(.horizontal, AppTheme.Spacing.md)
                 }
-                if book.isEpub {
-                    Text("EPUB")
-                        .font(.caption2.weight(.semibold))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(AppTheme.softPillBackground)
-                        .foregroundStyle(AppTheme.positiveText)
-                        .overlay(Capsule().stroke(AppTheme.softPillBorder, lineWidth: 1))
-                        .clipShape(Capsule())
-                        .fixedSize()
+
+                if speech.isSpeaking {
+                    BookshelfSpeechBanner(speech: speech)
+                        .padding(.horizontal, AppTheme.Spacing.md)
                 }
-                if book.isFinished && !book.isEpub {
-                    Text("已完结")
-                        .font(.caption2.weight(.semibold))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(AppTheme.lemonBadgeBackground)
-                        .foregroundStyle(AppTheme.badgeText)
-                        .clipShape(Capsule())
-                        .fixedSize()
-                }
-                Text(book.isEpub
-                     ? (epubProg?.chapterTitle.isEmpty == false ? epubProg!.chapterTitle : (book.chapterTitle.isEmpty ? "尚未阅读" : book.chapterTitle))
-                     : (localProg?.chapterTitle ?? (book.chapterTitle.isEmpty ? "尚未阅读" : book.chapterTitle)))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                Spacer(minLength: 6)
-                Text(book.relativeUpdatedText)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .fixedSize()
-            }
 
-            HStack(spacing: 6) {
-                HStack(spacing: 4) {
-                    if !book.siteName.isEmpty {
-                        Text(book.siteName)
-                        Text("·")
-                    }
-                    Text("\(book.cacheCount) 章")
-                    Text("·")
-                    Text(book.isEpub
-                         ? (book.formattedEpubSize.isEmpty ? "原版" : book.formattedEpubSize)
-                         : book.formattedWords)
-                }
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                BookshelfFilterBar(selectedTab: $selectedTab)
 
-                Spacer(minLength: 8)
+                if books.isEmpty && !isLoading {
+                    BookshelfEmptyStateView()
+                } else {
+                    tabContentView
+                        .padding(.horizontal, AppTheme.Spacing.md)
 
-                Text(book.isEpub ? (epubLocalReady ? "本机已离线" : "未下载本机") : "本机 \(localCount) 章")
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle((book.isEpub ? epubLocalReady : localCount > 0) ? AppTheme.badgeText : AppTheme.secondaryText)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background((book.isEpub ? epubLocalReady : localCount > 0) ? AppTheme.lemonBadgeBackground : AppTheme.unselectedFill)
-                    .clipShape(Capsule())
-                    .lineLimit(1)
-                    .fixedSize()
-            }
-            .font(.caption)
-            .foregroundStyle(AppTheme.secondaryText)
-
-            if let dlText {
-                HStack(spacing: 8) {
-                    ProgressView().scaleEffect(0.75)
-                    Text(dlText)
+                    Text("\(books.count) 本书 · \(offlineBookCount) 本已离线")
                         .font(.caption)
-                        .foregroundStyle(AppTheme.positiveText)
+                        .foregroundStyle(AppTheme.secondaryText)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, AppTheme.Spacing.md)
                 }
             }
-
-            HStack(spacing: 8) {
-                Button {
-                    openBookForReading(book)
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "book.fill")
-                        Text("离线续读")
-                    }
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .foregroundStyle(AppTheme.primaryText)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 36)
-                    .background(AppTheme.softPillBackground)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10)
-                            .stroke(AppTheme.softPillBorder, lineWidth: 1)
-                    )
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    tocBook = book
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "list.bullet")
-                        Text("目录")
-                    }
-                    .font(.subheadline.weight(.medium))
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .foregroundStyle(AppTheme.primaryText)
-                    .padding(.horizontal, 12)
-                    .frame(height: 36)
-                    .background(AppTheme.unselectedFill)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    Task { await downloadBookOffline(book) }
-                } label: {
-                    let isAllCached = book.isEpub ? epubLocalReady : (localCount >= book.cacheCount && book.cacheCount > 0)
-                    HStack(spacing: 4) {
-                        Image(systemName: isAllCached ? "checkmark.circle.fill" : "arrow.down.circle")
-                        Text(book.isEpub ? (isAllCached ? "已离线" : "下载") : (isAllCached ? "已全本" : "全本"))
-                    }
-                    .font(.subheadline.weight(.medium))
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .foregroundStyle(isAllCached ? AppTheme.positiveText : AppTheme.secondaryText)
-                    .padding(.horizontal, 12)
-                    .frame(height: 36)
-                    .background(isAllCached ? AppTheme.softPillBackground : AppTheme.unselectedFill)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                }
-                .buttonStyle(.plain)
-                .disabled(book.isEpub ? epubLocalReady : (dlText != nil || book.cacheCount == 0))
-            }
-        }
-        .padding(.vertical, 6)
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button(role: .destructive) {
-                bookToDelete = book
-            } label: {
-                Label("删除", systemImage: "trash")
-            }
-            Button {
-                Task { await togglePin(book) }
-            } label: {
-                Label(book.isPinned ? "取消置顶" : "置顶", systemImage: book.isPinned ? "pin.slash" : "pin")
-            }
-            .tint(.orange)
-        }
-        .contextMenu {
-            Button {
-                openBookForReading(book)
-            } label: {
-                Label("继续阅读", systemImage: "book")
-            }
-            Button {
-                tocBook = book
-            } label: {
-                Label("查看目录", systemImage: "list.bullet")
-            }
-            Button {
-                Task { await downloadBookOffline(book) }
-            } label: {
-                Label("离线下载全部已囤章节", systemImage: "arrow.down.circle")
-            }
-            Button {
-                Task { await togglePin(book) }
-            } label: {
-                Label(book.isPinned ? "取消置顶" : "置顶本书", systemImage: book.isPinned ? "pin.slash" : "pin")
-            }
-            Divider()
-            Button(role: .destructive) {
-                bookToDelete = book
-            } label: {
-                Label("删除 / 清理缓存", systemImage: "trash")
-            }
+            .padding(.top, AppTheme.Spacing.xs)
+            .padding(.bottom, AppTheme.Spacing.xxl)
         }
     }
 
-    private var topSearchBar: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass")
-                    .font(.subheadline)
-                    .foregroundStyle(AppTheme.secondaryText)
-                TextField("搜索书名 / 章节 / 来源", text: $searchText)
-                    .font(.subheadline)
-                    .foregroundStyle(AppTheme.primaryText)
-                    .focused($isSearchFocused)
-                    .submitLabel(.search)
-                    .onSubmit {
-                        triggerZLibrarySearch()
+    @ViewBuilder
+    private var tabContentView: some View {
+        switch selectedTab {
+        case .default:
+            LazyVGrid(columns: gridColumns, alignment: .leading, spacing: AppTheme.Spacing.md) {
+                ForEach(BookshelfGrouper.defaultBooks(books)) { book in
+                    gridBookButton(book: book, subtitle: nil)
+                }
+            }
+
+        case .updated:
+            LazyVStack(alignment: .leading, spacing: AppTheme.Spacing.lg) {
+                ForEach(BookshelfGrouper.updatedSections(books)) { section in
+                    VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
+                        Text(section.title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(AppTheme.primaryText)
+
+                        LazyVGrid(columns: gridColumns, alignment: .leading, spacing: AppTheme.Spacing.md) {
+                            ForEach(section.books) { book in
+                                gridBookButton(book: book, subtitle: book.uploadOrPublishedText)
+                            }
+                        }
                     }
-                if !searchText.isEmpty {
+                }
+            }
+
+        case .progress, .title, .category, .wordCount:
+            let groups = currentGroups(for: selectedTab)
+            LazyVGrid(columns: gridColumns, alignment: .leading, spacing: AppTheme.Spacing.md) {
+                ForEach(groups) { group in
                     Button {
-                        searchText = ""
-                        zlibService.resetSearch()
+                        activeGroup = GroupRoute(
+                            tab: selectedTab,
+                            groupId: group.id,
+                            fallbackTitle: group.title
+                        )
                     } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.subheadline)
-                            .foregroundStyle(AppTheme.secondaryText)
+                        BookshelfFolderCard(group: group)
                     }
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(AppTheme.cardBackground)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(AppTheme.softPillBorder, lineWidth: 1)
-            )
-
-            Button("取消") {
-                collapseSearch()
-            }
-            .font(.subheadline.weight(.medium))
-            .foregroundStyle(AppTheme.positiveText)
-            .buttonStyle(.plain)
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 4)
-        .padding(.bottom, 8)
-        .transition(.move(edge: .top).combined(with: .opacity))
+    }
+
+    private func gridBookButton(book: Book, subtitle: String?) -> some View {
+        Button {
+            openBookForReading(book)
+        } label: {
+            BookshelfGridBookCard(
+                book: book,
+                subtitle: subtitle,
+                isOfflineReady: isBookOfflineReady(book),
+                downloadText: localStore.downloadProgressByBook[book.bookKey]
+            )
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            BookshelfBookContextMenu(
+                book: book,
+                onOpen: { openBookForReading($0) },
+                onShowTOC: { tocBook = $0 },
+                onDownload: { b in Task { await downloadBookOffline(b) } },
+                onTogglePin: { b in Task { await togglePin(b) } },
+                onEditCategory: { categoryBook = $0 },
+                onToggleReadFinished: { b in Task { await toggleReadFinished(b) } },
+                onDelete: { bookToDelete = $0 }
+            )
+        }
+    }
+
+    // MARK: - 搜索态（保留 List 以完整复用 ZLibrarySearchSectionView）
+
+    private var searchResultsListView: some View {
+        List {
+            if !toastMessage.isEmpty {
+                Section {
+                    Text(toastMessage)
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.primaryText)
+                }
+                .listRowBackground(AppTheme.cardBackground)
+            }
+
+            Section("书架已有 (\(filteredBooks.count))") {
+                if filteredBooks.isEmpty {
+                    Text("当前书架暂无匹配书籍")
+                        .font(.subheadline)
+                        .foregroundStyle(AppTheme.secondaryText)
+                        .padding(.vertical, AppTheme.Spacing.xxs + 2)
+                        .listRowBackground(AppTheme.cardBackground)
+                } else {
+                    ForEach(filteredBooks) { book in
+                        BookshelfSearchResultRow(book: book) {
+                            openBookForReading(book)
+                        }
+                        .contextMenu { bookContextMenu(for: book) }
+                        .listRowBackground(AppTheme.cardBackground)
+                    }
+                }
+            }
+
+            ZLibrarySearchSectionView(
+                zlibService: zlibService,
+                trimmedQuery: trimmedSearchQuery,
+                isOnline: isOnline,
+                existingBooks: books,
+                onTriggerSearch: { triggerZLibrarySearch() },
+                onDownload: { item in downloadZLibraryItem(item) },
+                onOpenExistingBook: { book in openBookForReading(book) },
+                onCopied: { message in toastMessage = message }
+            )
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+    }
+
+    private func bookContextMenu(for book: Book) -> some View {
+        BookshelfBookContextMenu(
+            book: book,
+            onOpen: { openBookForReading($0) },
+            onShowTOC: { tocBook = $0 },
+            onDownload: { b in Task { await downloadBookOffline(b) } },
+            onTogglePin: { b in Task { await togglePin(b) } },
+            onEditCategory: { categoryBook = $0 },
+            onToggleReadFinished: { b in Task { await toggleReadFinished(b) } },
+            onDelete: { bookToDelete = $0 }
+        )
+    }
+
+    // MARK: - 分组辅助与动作
+
+    private func currentGroups(for tab: BookshelfTab) -> [BookshelfGroup] {
+        switch tab {
+        case .progress:
+            return BookshelfGrouper.progressGroups(books) { localProgressRatio(for: $0) }
+        case .title:
+            return BookshelfGrouper.titleGroups(books)
+        case .category:
+            return BookshelfGrouper.categoryGroups(books)
+        case .wordCount:
+            return BookshelfGrouper.wordCountGroups(books)
+        case .default, .updated:
+            return []
+        }
+    }
+
+    private func resolveGroup(for route: GroupRoute) -> (title: String, books: [Book]) {
+        if let hit = currentGroups(for: route.tab).first(where: { $0.id == route.groupId }) {
+            return (hit.title, hit.books)
+        }
+        return (route.fallbackTitle, [])
+    }
+
+    private func localProgressRatio(for book: Book) -> Double? {
+        guard book.isEpub, let prog = epubStore.loadProgress(bookKey: book.bookKey) else { return nil }
+        let total = max(0, book.epubChapterCount > 0 ? book.epubChapterCount : book.cacheCount)
+        guard total > 0 else { return prog.scrollRatio > 0 ? max(0.01, prog.scrollRatio) : nil }
+        return min(max((Double(min(prog.spineIndex, total - 1)) + min(max(prog.scrollRatio, 0), 1)) / Double(total), 0.0), 0.999)
+    }
+
+    private func isBookOfflineReady(_ book: Book) -> Bool {
+        book.isEpub
+            ? epubStore.hasLocalEpub(bookKey: book.bookKey)
+            : ((localStore.cachedCountByBook[book.bookKey] ?? 0) > 0)
     }
 
     private func toggleSearch() {
@@ -561,7 +477,7 @@ struct BookshelfView: View {
             if res.bookFormat.lowercased() == "epub" {
                 toastMessage = "已导入原版 EPUB《\(res.bookTitle)》（\(res.cacheCount) 章），本机已离线可读"
             } else {
-                toastMessage = "已入库《\(res.bookTitle)》（\(res.cacheCount) 章），可点击「全本」按需离线缓存"
+                toastMessage = "已入库《\(res.bookTitle)》（\(res.cacheCount) 章），可长按离线缓存全本"
             }
         }
     }
@@ -599,6 +515,7 @@ struct BookshelfView: View {
                 isOnline = true
                 toastMessage = ""
                 await localStore.flushPendingProgress(baseURL: settings.normalizedBaseURL)
+                await epubStore.flushPendingProgress(baseURL: settings.normalizedBaseURL)
                 return
             } catch {
                 guard refreshID == id else { return }
@@ -627,6 +544,7 @@ struct BookshelfView: View {
                 )
                 defer { try? FileManager.default.removeItem(at: tempURL) }
                 try epubStore.saveImportedEpub(bookKey: book.bookKey, from: tempURL)
+                BookshelfCoverCache.shared.invalidate(bookKey: book.bookKey)
                 _ = try? await epubStore.ensureUnpacked(bookKey: book.bookKey)
                 epubStore.refreshStats(for: books)
                 toastMessage = "《\(book.bookTitle)》原版 EPUB 已离线保存到本机"
@@ -640,6 +558,44 @@ struct BookshelfView: View {
             toastMessage = count > 0 ? "《\(book.bookTitle)》新增离线 \(count) 章（永久保留）" : "《\(book.bookTitle)》已全部在本机离线"
         } catch {
             toastMessage = "离线下载失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func saveBookCategory(_ book: Book, category: String) async {
+        do {
+            if let updated = try await APIClient.shared.updateBookMeta(
+                baseURL: settings.normalizedBaseURL,
+                bookKey: book.bookKey,
+                category: category
+            ) {
+                replaceBook(updated)
+                toastMessage = category.isEmpty ? "已恢复自动识别分类" : "已将《\(book.bookTitle)》归入「\(category)」"
+            }
+        } catch {
+            toastMessage = "修改分类失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func toggleReadFinished(_ book: Book) async {
+        let nextValue = !book.isReadFinished
+        do {
+            if let updated = try await APIClient.shared.updateBookMeta(
+                baseURL: settings.normalizedBaseURL,
+                bookKey: book.bookKey,
+                readFinished: nextValue
+            ) {
+                replaceBook(updated)
+                toastMessage = nextValue ? "已标记《\(book.bookTitle)》为已读完" : "已取消已读完标记"
+            }
+        } catch {
+            toastMessage = "更新状态失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func replaceBook(_ updated: Book) {
+        if let idx = books.firstIndex(where: { $0.bookKey == updated.bookKey }) {
+            books[idx] = updated
+            localStore.saveBooksSnapshot(books)
         }
     }
 
@@ -657,6 +613,7 @@ struct BookshelfView: View {
             try await APIClient.shared.deleteBook(baseURL: settings.normalizedBaseURL, bookKey: book.bookKey)
             localStore.clearBookLocalCache(bookKey: book.bookKey)
             epubStore.clearEpub(bookKey: book.bookKey)
+            BookshelfCoverCache.shared.invalidate(bookKey: book.bookKey)
             await refreshBooks()
             toastMessage = "已删除《\(book.bookTitle)》"
         } catch {

@@ -203,6 +203,21 @@ class BookshelfStore:
                 self._conn.execute(
                     "ALTER TABLE books ADD COLUMN epub_chapter_count INTEGER NOT NULL DEFAULT 0"
                 )
+            for col_name, col_ddl in (
+                ("created_at", "INTEGER NOT NULL DEFAULT 0"),
+                ("author", "TEXT NOT NULL DEFAULT ''"),
+                ("published_year", "TEXT NOT NULL DEFAULT ''"),
+                ("category", "TEXT NOT NULL DEFAULT ''"),
+                ("category_source", "TEXT NOT NULL DEFAULT ''"),
+                ("raw_subjects", "TEXT NOT NULL DEFAULT ''"),
+                ("word_count", "INTEGER NOT NULL DEFAULT 0"),
+                ("read_finished", "INTEGER NOT NULL DEFAULT 0"),
+            ):
+                if col_name not in book_cols:
+                    self._conn.execute(f"ALTER TABLE books ADD COLUMN {col_name} {col_ddl}")
+            self._conn.execute(
+                "UPDATE books SET created_at = updated_at WHERE created_at = 0 AND updated_at > 0"
+            )
             # 兼容迁移老版本数据库的 cached_chapters 字段
             cols = {
                 r["name"]
@@ -345,18 +360,18 @@ class BookshelfStore:
                     """
                     INSERT OR IGNORE INTO books (
                         book_key, book_title, site_name, chapter_title,
-                        chapter_url, catalog_url, pinned, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, 0, ?)
+                        chapter_url, catalog_url, pinned, updated_at, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)
                     """,
-                    (key, clean_book, clean_site, clean_ch, safe_url, safe_catalog, now),
+                    (key, clean_book, clean_site, clean_ch, safe_url, safe_catalog, now, now),
                 )
             else:
                 self._conn.execute(
                     """
                     INSERT INTO books (
                         book_key, book_title, site_name, chapter_title,
-                        chapter_url, catalog_url, pinned, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, 0, ?)
+                        chapter_url, catalog_url, pinned, updated_at, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)
                     ON CONFLICT(book_key) DO UPDATE SET
                         book_title = excluded.book_title,
                         site_name = CASE WHEN excluded.site_name != '' THEN excluded.site_name ELSE books.site_name END,
@@ -365,7 +380,7 @@ class BookshelfStore:
                         catalog_url = CASE WHEN excluded.catalog_url != '' THEN excluded.catalog_url ELSE books.catalog_url END,
                         updated_at = excluded.updated_at
                     """,
-                    (key, clean_book, clean_site, clean_ch, safe_url, safe_catalog, now),
+                    (key, clean_book, clean_site, clean_ch, safe_url, safe_catalog, now, now),
                 )
 
             if content_text and content_text.strip():
@@ -463,22 +478,76 @@ class BookshelfStore:
                 rows = self._conn.execute(
                     base_sql + " ORDER BY b.pinned DESC, b.updated_at DESC"
                 ).fetchall()
+            epub_prog_map: dict[str, dict] = {}
+            for k_row in self._conn.execute(
+                "SELECT k, v FROM app_settings WHERE k LIKE 'epub_prog::%'"
+            ).fetchall():
+                bk = k_row["k"][len("epub_prog::"):]
+                try:
+                    parsed = json.loads(k_row["v"])
+                    if isinstance(parsed, dict):
+                        epub_prog_map[bk] = parsed
+                except Exception:
+                    pass
+
+            text_pos_map: dict[str, int] = {}
+            text_keys = [
+                r["book_key"] for r in rows if (r["book_format"] or "text").lower() != "epub"
+            ]
+            if text_keys:
+                cur_urls = {
+                    r["book_key"]: r["chapter_url"] for r in rows if r["book_key"] in text_keys
+                }
+                for bk, cur_url in cur_urls.items():
+                    if not cur_url:
+                        continue
+                    idx_row = self._conn.execute(
+                        """
+                        SELECT c.seq, c.cached_at
+                        FROM cached_chapters c
+                        WHERE c.book_key = ? AND c.chapter_url = ?
+                        LIMIT 1
+                        """,
+                        (bk, cur_url),
+                    ).fetchone()
+                    if idx_row is not None:
+                        pos = self._conn.execute(
+                            """
+                            SELECT COUNT(*) FROM cached_chapters c
+                            WHERE c.book_key = ?
+                              AND (c.seq < ? OR (c.seq = ? AND c.cached_at <= ?))
+                            """,
+                            (bk, idx_row["seq"], idx_row["seq"], idx_row["cached_at"]),
+                        ).fetchone()[0]
+                        text_pos_map[bk] = int(pos)
+
             out = []
             for r in rows:
                 d = dict(r)
                 fmt = (d.get("book_format") or "text").lower()
                 d["book_format"] = fmt
+                if not d.get("created_at"):
+                    d["created_at"] = int(d.get("updated_at") or 0)
                 if fmt == "epub":
                     d["cache_count"] = int(d.get("epub_chapter_count") or 0)
                     d["has_cache"] = 1 if self._epub_file_exists(d["book_key"]) else 0
                     d["is_complete"] = d["has_cache"]
                     d["latest_cached_url"] = ""
+                    wc = int(d.get("word_count") or 0)
+                    if wc > 0:
+                        d["total_chars"] = wc
+                    d["epub_progress"] = epub_prog_map.get(d["book_key"])
+                    d["chapter_index"] = int((d["epub_progress"] or {}).get("spine_index") or 0) + 1 if d["epub_progress"] else 0
                 else:
                     d["is_complete"] = (
                         self._is_book_complete_locked(d["book_key"])
                         if int(d.get("cache_count") or 0) > 0
                         else 0
                     )
+                    d["epub_progress"] = None
+                    d["chapter_index"] = text_pos_map.get(d["book_key"], 0)
+                    if not int(d.get("word_count") or 0):
+                        d["word_count"] = int(d.get("total_chars") or 0)
                 out.append(d)
         return out
 
@@ -492,19 +561,54 @@ class BookshelfStore:
             d = dict(row)
             fmt = (d.get("book_format") or "text").lower()
             d["book_format"] = fmt
+            if not d.get("created_at"):
+                d["created_at"] = int(d.get("updated_at") or 0)
             if fmt == "epub":
-                d["total_chars"] = 0
+                wc = int(d.get("word_count") or 0)
+                d["total_chars"] = wc
                 d["cache_count"] = int(d.get("epub_chapter_count") or 0)
                 d["has_cache"] = 1 if self._epub_file_exists(book_key) else 0
                 d["is_complete"] = d["has_cache"]
+                prog_row = self._conn.execute(
+                    "SELECT v FROM app_settings WHERE k = ?", (f"epub_prog::{book_key}",)
+                ).fetchone()
+                epub_prog = None
+                if prog_row:
+                    try:
+                        parsed = json.loads(prog_row["v"])
+                        if isinstance(parsed, dict):
+                            epub_prog = parsed
+                    except Exception:
+                        pass
+                d["epub_progress"] = epub_prog
+                d["chapter_index"] = int(epub_prog.get("spine_index") or 0) + 1 if epub_prog else 0
             else:
-                d["total_chars"] = int(
+                total_c = int(
                     self._conn.execute(
                         "SELECT COALESCE(SUM(LENGTH(content_text)), 0) FROM cached_chapters WHERE book_key = ?",
                         (book_key,),
                     ).fetchone()[0]
                 )
+                d["total_chars"] = total_c
+                if not int(d.get("word_count") or 0):
+                    d["word_count"] = total_c
                 d["is_complete"] = self._is_book_complete_locked(book_key)
+                d["epub_progress"] = None
+                cur_url = d.get("chapter_url") or ""
+                ch_idx = 0
+                if cur_url:
+                    idx_row = self._conn.execute(
+                        "SELECT seq, cached_at FROM cached_chapters WHERE book_key = ? AND chapter_url = ? LIMIT 1",
+                        (book_key, cur_url),
+                    ).fetchone()
+                    if idx_row is not None:
+                        ch_idx = int(
+                            self._conn.execute(
+                                "SELECT COUNT(*) FROM cached_chapters WHERE book_key = ? AND (seq < ? OR (seq = ? AND cached_at <= ?))",
+                                (book_key, idx_row["seq"], idx_row["seq"], idx_row["cached_at"]),
+                            ).fetchone()[0]
+                        )
+                d["chapter_index"] = ch_idx
         return d
 
     def list_cached_chapters(self, book_key: str, desc: bool = False) -> list[dict]:
@@ -856,6 +960,56 @@ class BookshelfStore:
         except Exception:
             return None
 
+    def _epub_cover_stem(self, book_key: str) -> str:
+        h = hashlib.sha256(book_key.encode("utf-8")).hexdigest()
+        return os.path.join(self.epubs_dir, f"{h}.cover")
+
+    def save_epub_cover(self, book_key: str, data: bytes, ext: str = ".jpg") -> str:
+        clean_ext = ext.lower() if ext.lower() in (".jpg", ".jpeg", ".png", ".webp", ".gif") else ".jpg"
+        stem = self._epub_cover_stem(book_key)
+        for old_ext in (".jpg", ".jpeg", ".png", ".webp", ".gif", ".missing"):
+            p = stem + old_ext
+            if os.path.exists(p):
+                try:
+                    os.unlink(p)
+                except OSError:
+                    pass
+        target = stem + clean_ext
+        tmp = target + ".tmp"
+        with open(tmp, "wb") as fp:
+            fp.write(data)
+        os.replace(tmp, target)
+        return target
+
+    def mark_epub_cover_missing(self, book_key: str) -> None:
+        stem = self._epub_cover_stem(book_key)
+        for old_ext in (".jpg", ".jpeg", ".png", ".webp", ".gif"):
+            if os.path.isfile(stem + old_ext):
+                return
+        try:
+            with open(stem + ".missing", "w", encoding="utf-8") as fp:
+                fp.write("0")
+        except OSError:
+            pass
+
+    def get_epub_cover_path(self, book_key: str) -> tuple[str, str] | None:
+        stem = self._epub_cover_stem(book_key)
+        mime_map = {
+            ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg",
+            ".png": "image/png",
+            ".webp": "image/webp",
+            ".gif": "image/gif",
+        }
+        for ext, mime in mime_map.items():
+            p = stem + ext
+            if os.path.isfile(p):
+                return p, mime
+        return None
+
+    def is_epub_cover_missing(self, book_key: str) -> bool:
+        return os.path.isfile(self._epub_cover_stem(book_key) + ".missing")
+
     def import_epub_book(
         self,
         book_key: str,
@@ -864,6 +1018,11 @@ class BookshelfStore:
         catalog_url: str,
         source_path: str,
         meta: dict,
+        author: str = "",
+        published_year: str = "",
+        category: str = "",
+        raw_subjects: list[str] | None = None,
+        word_count: int = 0,
     ) -> dict:
         """原子保存原始 .epub 文件与轻量元数据/目录 JSON，并登记到 books 表。"""
         clean_key = (book_key or "").strip()
@@ -877,6 +1036,12 @@ class BookshelfStore:
 
         clean_title = (book_title or "").strip() or "未命名书籍"
         clean_site = (site_name or "").strip() or "Z-Library"
+        clean_author = (author or "").strip() or str(meta.get("author") or "").strip()
+        clean_year = (published_year or "").strip() or str(meta.get("published_year") or "").strip()
+        clean_category = (category or "").strip() or str(meta.get("category") or "").strip()
+        cat_source = "epub" if clean_category else ""
+        subjects_json = json.dumps(raw_subjects or [], ensure_ascii=False) if raw_subjects else ""
+        clean_wc = max(0, int(word_count or 0))
         safe_catalog = canonicalize_chapter_url(catalog_url) if is_safe_http_url(catalog_url) else ""
         chapter_count = len(spine)
         first_title = str(spine[0].get("title") or "").strip()
@@ -907,9 +1072,10 @@ class BookshelfStore:
                 """
                 INSERT INTO books (
                     book_key, book_title, site_name, chapter_title,
-                    chapter_url, catalog_url, pinned, updated_at,
-                    book_format, epub_size, epub_chapter_count
-                ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, 'epub', ?, ?)
+                    chapter_url, catalog_url, pinned, updated_at, created_at,
+                    book_format, epub_size, epub_chapter_count,
+                    author, published_year, category, category_source, raw_subjects, word_count
+                ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, 'epub', ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(book_key) DO UPDATE SET
                     book_title = excluded.book_title,
                     site_name = CASE WHEN excluded.site_name != '' THEN excluded.site_name ELSE books.site_name END,
@@ -919,7 +1085,13 @@ class BookshelfStore:
                     updated_at = excluded.updated_at,
                     book_format = 'epub',
                     epub_size = excluded.epub_size,
-                    epub_chapter_count = excluded.epub_chapter_count
+                    epub_chapter_count = excluded.epub_chapter_count,
+                    author = CASE WHEN excluded.author != '' THEN excluded.author ELSE books.author END,
+                    published_year = CASE WHEN excluded.published_year != '' THEN excluded.published_year ELSE books.published_year END,
+                    category = CASE WHEN books.category_source = 'manual' THEN books.category WHEN excluded.category != '' THEN excluded.category ELSE books.category END,
+                    category_source = CASE WHEN books.category_source = 'manual' THEN books.category_source WHEN excluded.category != '' THEN 'epub' ELSE books.category_source END,
+                    raw_subjects = CASE WHEN excluded.raw_subjects != '' THEN excluded.raw_subjects ELSE books.raw_subjects END,
+                    word_count = CASE WHEN excluded.word_count > 0 THEN excluded.word_count ELSE books.word_count END
                 """,
                 (
                     clean_key,
@@ -929,11 +1101,19 @@ class BookshelfStore:
                     virtual_url,
                     safe_catalog,
                     now,
+                    now,
                     epub_size,
                     chapter_count,
+                    clean_author,
+                    clean_year,
+                    clean_category,
+                    cat_source,
+                    subjects_json,
+                    clean_wc,
                 ),
             )
             self._conn.execute("DELETE FROM app_settings WHERE k = ?", (f"epub_prog::{clean_key}",))
+            self._conn.execute("DELETE FROM app_settings WHERE k = ?", (f"epub_meta_backfilled_v1::{clean_key}",))
             self._conn.commit()
         book = self.get_book(clean_key)
         return {
@@ -943,6 +1123,113 @@ class BookshelfStore:
             "epub_chapter_count": chapter_count,
             "book": book,
         }
+
+    def update_book_meta(
+        self,
+        book_key: str,
+        category: str | None = None,
+        read_finished: bool | None = None,
+    ) -> dict | None:
+        clean_key = (book_key or "").strip()
+        if not clean_key:
+            return None
+        updates = []
+        values = []
+        if category is not None:
+            clean_cat = (category or "").strip()[:32]
+            if clean_cat:
+                updates.extend(["category = ?", "category_source = ?"])
+                values.extend([clean_cat, "manual"])
+            else:
+                updates.extend(["category = ?", "category_source = ?"])
+                values.extend(["", ""])
+        if read_finished is not None:
+            updates.append("read_finished = ?")
+            values.append(1 if read_finished else 0)
+        if not updates:
+            return self.get_book(clean_key)
+        values.append(clean_key)
+        with self._lock:
+            cur = self._conn.execute(
+                f"UPDATE books SET {', '.join(updates)} WHERE book_key = ?",
+                tuple(values),
+            )
+            self._conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_book(clean_key)
+
+    def backfill_books_metadata(self, importer_module) -> int:
+        """启动时幂等回填存量 EPUB 的作者、出版年、分类、字数与封面（绝不覆盖手动分类）。"""
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT book_key, book_title, author, published_year, category, category_source, word_count
+                FROM books
+                WHERE LOWER(book_format) = 'epub'
+                """
+            ).fetchall()
+            done_keys = {
+                r["k"][len("epub_meta_backfilled_v1::"):]
+                for r in self._conn.execute(
+                    "SELECT k FROM app_settings WHERE k LIKE 'epub_meta_backfilled_v1::%'"
+                ).fetchall()
+            }
+        updated = 0
+        for row in rows:
+            bk = row["book_key"]
+            if bk in done_keys:
+                continue
+            epub_path = self.get_epub_file_path(bk)
+            if not epub_path:
+                continue
+            try:
+                meta = importer_module.extract_epub_metadata(epub_path, fallback_title=row["book_title"])
+                clean_author = str(meta.get("author") or "").strip()
+                clean_year = str(meta.get("published_year") or "").strip()
+                clean_cat = str(meta.get("category") or "").strip()
+                raw_subjects = meta.get("subjects") or []
+                subjects_json = json.dumps(raw_subjects, ensure_ascii=False) if raw_subjects else ""
+                wc = max(0, int(meta.get("word_count") or 0))
+                if self.get_epub_cover_path(bk) is None and not self.is_epub_cover_missing(bk):
+                    cover_res = importer_module.extract_epub_cover_bytes(
+                        epub_path, cover_href=str(meta.get("cover_href") or "")
+                    )
+                    if cover_res:
+                        self.save_epub_cover(bk, cover_res[0], cover_res[1])
+                    else:
+                        self.mark_epub_cover_missing(bk)
+                with self._lock:
+                    self._conn.execute(
+                        """
+                        UPDATE books SET
+                            author = CASE WHEN author = '' AND ? != '' THEN ? ELSE author END,
+                            published_year = CASE WHEN published_year = '' AND ? != '' THEN ? ELSE published_year END,
+                            category = CASE WHEN category_source = 'manual' THEN category WHEN category = '' AND ? != '' THEN ? ELSE category END,
+                            category_source = CASE WHEN category_source = 'manual' THEN category_source WHEN category = '' AND ? != '' THEN 'epub' ELSE category_source END,
+                            raw_subjects = CASE WHEN raw_subjects = '' AND ? != '' THEN ? ELSE raw_subjects END,
+                            word_count = CASE WHEN word_count = 0 AND ? > 0 THEN ? ELSE word_count END
+                        WHERE book_key = ?
+                        """,
+                        (
+                            clean_author, clean_author,
+                            clean_year, clean_year,
+                            clean_cat, clean_cat,
+                            clean_cat,
+                            subjects_json, subjects_json,
+                            wc, wc,
+                            bk,
+                        ),
+                    )
+                    self._conn.execute(
+                        "INSERT INTO app_settings (k, v) VALUES (?, '1') ON CONFLICT(k) DO UPDATE SET v = '1'",
+                        (f"epub_meta_backfilled_v1::{bk}",),
+                    )
+                    self._conn.commit()
+                updated += 1
+            except Exception:
+                continue
+        return updated
 
     def save_epub_progress(
         self,
@@ -1009,8 +1296,17 @@ class BookshelfStore:
             self._conn.execute("DELETE FROM books WHERE book_key = ?", (book_key,))
             self._conn.execute("DELETE FROM cached_chapters WHERE book_key = ?", (book_key,))
             self._conn.execute("DELETE FROM app_settings WHERE k = ?", (f"epub_prog::{book_key}",))
+            self._conn.execute("DELETE FROM app_settings WHERE k = ?", (f"epub_meta_backfilled_v1::{book_key}",))
             self._conn.commit()
         for p in self._epub_paths(book_key):
+            if os.path.exists(p):
+                try:
+                    os.unlink(p)
+                except OSError:
+                    pass
+        stem = self._epub_cover_stem(book_key)
+        for ext in (".jpg", ".jpeg", ".png", ".webp", ".gif", ".missing"):
+            p = stem + ext
             if os.path.exists(p):
                 try:
                     os.unlink(p)
@@ -1044,6 +1340,8 @@ class BookshelfStore:
         site_name: str,
         catalog_url: str,
         chapters: list[tuple[str, str, str]],
+        author: str = "",
+        published_year: str = "",
     ) -> dict:
         """在单事务内批量导入电子书全部章节并维护上下章链表，供客户端按需离线拉取。"""
         clean_key = (book_key or "").strip()
@@ -1117,21 +1415,27 @@ class BookshelfStore:
                 rows_to_insert,
             )
 
+            clean_author = (author or "").strip()
+            clean_year = (published_year or "").strip()
             self._conn.execute(
                 """
                 INSERT INTO books (
                     book_key, book_title, site_name, chapter_title,
-                    chapter_url, catalog_url, pinned, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, 0, ?)
+                    chapter_url, catalog_url, pinned, updated_at, created_at,
+                    author, published_year, word_count
+                ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)
                 ON CONFLICT(book_key) DO UPDATE SET
                     book_title = excluded.book_title,
                     site_name = CASE WHEN excluded.site_name != '' THEN excluded.site_name ELSE books.site_name END,
                     chapter_title = excluded.chapter_title,
                     chapter_url = excluded.chapter_url,
                     catalog_url = CASE WHEN excluded.catalog_url != '' THEN excluded.catalog_url ELSE books.catalog_url END,
-                    updated_at = excluded.updated_at
+                    updated_at = excluded.updated_at,
+                    author = CASE WHEN excluded.author != '' THEN excluded.author ELSE books.author END,
+                    published_year = CASE WHEN excluded.published_year != '' THEN excluded.published_year ELSE books.published_year END,
+                    word_count = excluded.word_count
                 """,
-                (clean_key, clean_title, clean_site, first_title, first_url, safe_catalog, now),
+                (clean_key, clean_title, clean_site, first_title, first_url, safe_catalog, now, now, clean_author, clean_year, total_chars),
             )
             self._conn.commit()
             is_complete = self._is_book_complete_locked(clean_key)

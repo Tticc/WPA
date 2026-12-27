@@ -308,9 +308,10 @@ final class APIClient {
         bookId: String,
         author: String,
         siteName: String = "Z-Library",
-        catalogURL: String = ""
+        catalogURL: String = "",
+        year: String = ""
     ) async throws -> EbookImportResponse {
-        let items = [
+        var items = [
             URLQueryItem(name: "filename", value: filename),
             URLQueryItem(name: "book_title", value: bookTitle),
             URLQueryItem(name: "book_id", value: bookId),
@@ -318,6 +319,9 @@ final class APIClient {
             URLQueryItem(name: "site_name", value: siteName),
             URLQueryItem(name: "catalog_url", value: catalogURL)
         ]
+        if !year.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            items.append(URLQueryItem(name: "year", value: year.trimmingCharacters(in: .whitespacesAndNewlines)))
+        }
         let url = try makeURL(baseURL: baseURL, path: "/api/import/ebook", queryItems: items)
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
@@ -386,6 +390,37 @@ final class APIClient {
         )
         let resp = try await requestJSON(EpubProgressResponse.self, url: url)
         return resp.progress
+    }
+
+    func updateBookMeta(
+        baseURL: String,
+        bookKey: String,
+        category: String? = nil,
+        readFinished: Bool? = nil
+    ) async throws -> Book? {
+        let url = try makeURL(baseURL: baseURL, path: "/api/book/meta")
+        var body: [String: Any] = ["book_key": bookKey]
+        if let category { body["category"] = category }
+        if let readFinished { body["read_finished"] = readFinished }
+        let resp = try await requestJSON(BookMetaResponse.self, url: url, method: "POST", body: body)
+        return resp.book
+    }
+
+    func downloadEpubCover(baseURL: String, bookKey: String) async -> Data? {
+        guard let url = try? makeURL(
+            baseURL: baseURL,
+            path: "/api/epub/cover",
+            queryItems: [URLQueryItem(name: "key", value: bookKey)]
+        ) else { return nil }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 15
+        guard let (data, resp) = try? await session.data(for: req),
+              let http = resp as? HTTPURLResponse,
+              (200...299).contains(http.statusCode),
+              !data.isEmpty else {
+            return nil
+        }
+        return data
     }
 
     func syncEpubProgress(baseURL: String, progress: EpubProgress) async throws {

@@ -21,11 +21,51 @@ struct Book: Identifiable, Codable, Hashable {
     var bookFormat: String = "text"
     var epubSize: Int = 0
     var epubChapterCount: Int = 0
+    var createdAt: Int = 0
+    var author: String = ""
+    var publishedYear: String = ""
+    var category: String = ""
+    var categorySource: String = ""
+    var rawSubjects: String = ""
+    var wordCount: Int = 0
+    var readFinished: Int = 0
+    var chapterIndex: Int = 0
+    var epubProgress: EpubProgress? = nil
 
     var id: String { bookKey }
     var isPinned: Bool { pinned != 0 }
     var isFinished: Bool { isComplete != 0 }
+    var isReadFinished: Bool { readFinished != 0 }
     var isEpub: Bool { bookFormat.lowercased() == "epub" }
+
+    var effectiveWordCount: Int {
+        if wordCount > 0 { return wordCount }
+        return max(0, totalChars)
+    }
+
+    var effectiveCategory: String {
+        let trimmed = category.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+        if isEpub { return "导入书籍" }
+        let site = siteName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return site.isEmpty ? "网页小说" : "网页小说"
+    }
+
+    /// 归一化阅读进度比例（0...1），手动标记已读完时固定为 1.0。
+    var readingProgressRatio: Double {
+        if isReadFinished { return 1.0 }
+        if isEpub {
+            let total = max(0, epubChapterCount > 0 ? epubChapterCount : cacheCount)
+            guard let prog = epubProgress else { return 0.0 }
+            guard total > 0 else { return prog.scrollRatio > 0 ? max(0.01, prog.scrollRatio) : 0.0 }
+            let raw = (Double(min(prog.spineIndex, total - 1)) + min(max(prog.scrollRatio, 0), 1)) / Double(total)
+            return min(max(raw, 0.0), 0.999)
+        } else {
+            let total = max(0, cacheCount)
+            guard total > 0, chapterIndex > 0 else { return 0.0 }
+            return min(max(Double(chapterIndex) / Double(total), 0.0), 0.999)
+        }
+    }
 
     var formattedEpubSize: String {
         guard epubSize > 0 else { return "" }
@@ -37,10 +77,31 @@ struct Book: Identifiable, Codable, Hashable {
     }
 
     var formattedWords: String {
-        let wan = Double(totalChars) / 10000.0
-        if totalChars <= 0 { return "0 字" }
-        if wan < 0.1 { return "\(totalChars) 字" }
+        let wc = effectiveWordCount
+        let wan = Double(wc) / 10000.0
+        if wc <= 0 { return "未知字数" }
+        if wan < 0.1 { return "\(wc) 字" }
         return String(format: "%.1f 万字", wan)
+    }
+
+    /// 用于「更新」标签页的日期展示（优先入库时间，无则回退更新时间）。
+    var uploadOrPublishedText: String {
+        let ts = createdAt > 0 ? createdAt : updatedAt
+        if ts > 0 {
+            let df = DateFormatter()
+            let cal = Calendar.current
+            let date = Date(timeIntervalSince1970: TimeInterval(ts))
+            if cal.component(.year, from: date) == cal.component(.year, from: Date()) {
+                df.dateFormat = "M月d日上传"
+            } else {
+                df.dateFormat = "yyyy年M月上传"
+            }
+            return df.string(from: date)
+        }
+        if !publishedYear.isEmpty {
+            return "\(publishedYear)年出版"
+        }
+        return ""
     }
 
     var relativeUpdatedText: String {
@@ -72,6 +133,16 @@ struct Book: Identifiable, Codable, Hashable {
         case bookFormat = "book_format"
         case epubSize = "epub_size"
         case epubChapterCount = "epub_chapter_count"
+        case createdAt = "created_at"
+        case author
+        case publishedYear = "published_year"
+        case category
+        case categorySource = "category_source"
+        case rawSubjects = "raw_subjects"
+        case wordCount = "word_count"
+        case readFinished = "read_finished"
+        case chapterIndex = "chapter_index"
+        case epubProgress = "epub_progress"
     }
 
     init(from decoder: Decoder) throws {
@@ -92,7 +163,22 @@ struct Book: Identifiable, Codable, Hashable {
         bookFormat = try c.decodeIfPresent(String.self, forKey: .bookFormat) ?? "text"
         epubSize = try c.decodeIfPresent(Int.self, forKey: .epubSize) ?? 0
         epubChapterCount = try c.decodeIfPresent(Int.self, forKey: .epubChapterCount) ?? 0
+        createdAt = try c.decodeIfPresent(Int.self, forKey: .createdAt) ?? 0
+        author = try c.decodeIfPresent(String.self, forKey: .author) ?? ""
+        publishedYear = try c.decodeIfPresent(String.self, forKey: .publishedYear) ?? ""
+        category = try c.decodeIfPresent(String.self, forKey: .category) ?? ""
+        categorySource = try c.decodeIfPresent(String.self, forKey: .categorySource) ?? ""
+        rawSubjects = try c.decodeIfPresent(String.self, forKey: .rawSubjects) ?? ""
+        wordCount = try c.decodeIfPresent(Int.self, forKey: .wordCount) ?? 0
+        readFinished = try c.decodeIfPresent(Int.self, forKey: .readFinished) ?? 0
+        chapterIndex = try c.decodeIfPresent(Int.self, forKey: .chapterIndex) ?? 0
+        epubProgress = try c.decodeIfPresent(EpubProgress.self, forKey: .epubProgress)
     }
+}
+
+struct BookMetaResponse: Codable {
+    let ok: Bool
+    let book: Book?
 }
 
 struct BooksResponse: Codable {

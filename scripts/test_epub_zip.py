@@ -69,6 +69,56 @@ do {
             self.assertEqual((out / "OEBPS/Images/cover.bin").read_bytes(), img_bytes)
             self.assertEqual((out / "OEBPS/Styles/empty.css").read_bytes(), b"")
 
+    def test_extract_cover_image_from_epub_without_full_unzip(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            epub = root / "with_cover.epub"
+            fake_jpg = b"\xff\xd8\xff\xe0" + b"COVERDATA" * 16
+            container_xml = """<?xml version="1.0"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles>
+    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+  </rootfiles>
+</container>"""
+            opf_xml = """<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata><dc:title>Test</dc:title></metadata>
+  <manifest>
+    <item id="img-cover" href="Images/front.jpg" media-type="image/jpeg" properties="cover-image"/>
+  </manifest>
+  <spine/>
+</package>"""
+            with zipfile.ZipFile(epub, "w") as zf:
+                zf.writestr("META-INF/container.xml", container_xml)
+                zf.writestr("OEBPS/content.opf", opf_xml)
+                zf.writestr("OEBPS/Images/front.jpg", fake_jpg, compress_type=zipfile.ZIP_DEFLATED)
+
+            src = SOURCE.read_text(encoding="utf-8")
+            harness = src + r'''
+let zipURL = URL(fileURLWithPath: CommandLine.arguments[1])
+guard let data = EpubZipExtractor.extractCoverImage(epubURL: zipURL) else {
+    fputs("NO_COVER\n", stderr)
+    exit(1)
+}
+print("COVER_LEN=\(data.count)")
+'''
+            with tempfile.NamedTemporaryFile("w", suffix=".h", delete=False) as hdr:
+                hdr.write("#include <zlib.h>\n")
+                hdr_path = hdr.name
+            try:
+                proc = subprocess.run(
+                    ["swift", "-swift-version", "5", "-import-objc-header", hdr_path, "-lz", "-", str(epub)],
+                    input=harness,
+                    text=True,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    timeout=60,
+                )
+            finally:
+                Path(hdr_path).unlink(missing_ok=True)
+            self.assertEqual(proc.returncode, 0, msg=proc.stderr + proc.stdout)
+            self.assertIn(f"COVER_LEN={len(fake_jpg)}", proc.stdout)
+
     def test_rejects_zip_slip_and_absolute_paths_and_corrupt_archive(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

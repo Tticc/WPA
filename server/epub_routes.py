@@ -2,6 +2,8 @@
 
 import os
 
+import ebook_importer
+
 
 def handle_epub_get(handler, parsed, qs: dict, *, store, head_only: bool = False) -> bool:
     if parsed.path == "/api/epub/meta":
@@ -21,6 +23,41 @@ def handle_epub_get(handler, parsed, qs: dict, *, store, head_only: bool = False
         book_key = qs.get("key", [""])[0]
         prog = store.get_epub_progress(book_key)
         handler._send_json(200, {"ok": True, "progress": prog}, head_only=head_only)
+        return True
+
+    if parsed.path == "/api/epub/cover":
+        book_key = qs.get("key", [""])[0]
+        if not book_key:
+            handler._send_json(400, {"ok": False, "error": "missing key"}, head_only=head_only)
+            return True
+        found = store.get_epub_cover_path(book_key)
+        if not found and not store.is_epub_cover_missing(book_key):
+            epub_path = store.get_epub_file_path(book_key)
+            if epub_path:
+                extracted = ebook_importer.extract_epub_cover_bytes(epub_path)
+                if extracted:
+                    store.save_epub_cover(book_key, extracted[0], extracted[1])
+                    found = store.get_epub_cover_path(book_key)
+                else:
+                    store.mark_epub_cover_missing(book_key)
+        if not found:
+            handler._send_json(404, {"ok": False, "error": "cover not found"}, head_only=head_only)
+            return True
+        cover_path, mime = found
+        try:
+            with open(cover_path, "rb") as fp:
+                raw = fp.read()
+        except OSError:
+            handler._send_json(404, {"ok": False, "error": "cover unreadable"}, head_only=head_only)
+            return True
+        handler.send_response(200)
+        handler.send_header("Content-Type", mime)
+        handler.send_header("Content-Length", str(len(raw)))
+        handler.send_header("Cache-Control", "public, max-age=86400")
+        handler.send_header("Access-Control-Allow-Origin", "*")
+        handler.end_headers()
+        if not head_only and raw:
+            handler.wfile.write(raw)
         return True
 
     if parsed.path == "/api/epub/file":

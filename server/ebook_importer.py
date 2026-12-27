@@ -676,6 +676,11 @@ def extract_epub_metadata(file_path: str, fallback_title: str = "") -> dict:
         opf_path = _find_opf_path(zf, names_set)
         parsed_title = ""
         parsed_author = ""
+        parsed_year = ""
+        raw_subjects: list[str] = []
+        meta_cover_id = ""
+        cover_href = ""
+        manifest: dict[str, tuple[str, str, str]] = {}
         spine_items: list[dict] = []
         toc_tree: list[dict] = []
         toc_map: dict[str, str] = {}
@@ -685,7 +690,6 @@ def extract_epub_metadata(file_path: str, fallback_title: str = "") -> dict:
             opf_root = ET.fromstring(_decode_bytes(opf_raw))
             opf_dir = posixpath.dirname(opf_path)
 
-            manifest: dict[str, tuple[str, str, str]] = {}
             spine_ids: list[str] = []
             spine_toc_id = ""
 
@@ -699,6 +703,19 @@ def extract_epub_metadata(file_path: str, fallback_title: str = "") -> dict:
                     a = _normalize_ws("".join(elem.itertext()))
                     if a:
                         parsed_author = a
+                elif lt == "date" and not parsed_year:
+                    y = extract_year_from_text("".join(elem.itertext()))
+                    if y:
+                        parsed_year = y
+                elif lt == "subject":
+                    s = _normalize_ws("".join(elem.itertext()))
+                    if s and s not in raw_subjects:
+                        raw_subjects.append(s)
+                elif lt == "meta" and not meta_cover_id:
+                    if (elem.attrib.get("name") or "").lower() == "cover":
+                        cid = (elem.attrib.get("content") or "").strip()
+                        if cid:
+                            meta_cover_id = cid
                 elif lt == "item":
                     item_id = elem.attrib.get("id", "")
                     href = elem.attrib.get("href", "")
@@ -714,6 +731,8 @@ def extract_epub_metadata(file_path: str, fallback_title: str = "") -> dict:
                             idref = child.attrib.get("idref", "")
                             if idref:
                                 spine_ids.append(idref)
+
+            cover_href = _find_cover_href(manifest, meta_cover_id, resolve_name)
 
             # 优先 EPUB3 nav，其次 EPUB2 ncx
             for zpath, mtype, props in manifest.values():
@@ -805,13 +824,249 @@ def extract_epub_metadata(file_path: str, fallback_title: str = "") -> dict:
                 for s in spine_items
             ]
 
+        word_count = estimate_epub_word_count(zf, spine_items)
+
     final_title = parsed_title or fallback_title or "未命名书籍"
+    category = normalize_epub_category(raw_subjects)
     return {
         "title": final_title,
         "author": parsed_author,
+        "published_year": parsed_year,
+        "subjects": raw_subjects[:20],
+        "category": category,
+        "cover_href": cover_href,
+        "word_count": word_count,
         "spine": spine_items,
         "toc": toc_tree,
     }
+
+
+MAX_COVER_BYTES = 5 * 1024 * 1024
+_MAX_WORDCOUNT_ENTRY_BYTES = 4 * 1024 * 1024
+_MAX_WORDCOUNT_TOTAL_BYTES = 40 * 1024 * 1024
+_CJK_CHAR_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]")
+_LATIN_WORD_RE = re.compile(r"[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*")
+_YEAR_RE = re.compile(r"(?<!\d)(1[89]\d{2}|20\d{2}|2100)(?!\d)")
+
+_NOISE_SUBJECTS = frozenset(
+    {
+        "general",
+        "ebook",
+        "ebooks",
+        "epub",
+        "calibre",
+        "z-library",
+        "unknown",
+        "nonfiction",
+        "non-fiction",
+        "books",
+        "chinese",
+        "english",
+        "中文",
+        "电子书",
+        "图书",
+        "书籍",
+        "畅销书",
+        "好书",
+    }
+)
+
+_CATEGORY_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("计算机", ("计算机", "编程", "程序设计", "软件", "算法", "人工智能", "机器学习", "深度学习", "python", "java", "swift", "javascript", "computer", "programming", "software", "algorithm", "machine learning", "artificial intelligence", "data science", "coding", "linux", "database", "network")),
+    ("经济理财", ("经济", "金融", "投资", "理财", "商业", "管理", "营销", "创业", "股票", "基金", "货币", "economics", "finance", "business", "management", "investing", "investment", "marketing", "accounting", "entrepreneurship", "wealth", "trading")),
+    ("心理", ("心理", "认知", "情绪", "精神分析", "抑郁", "焦虑", "心理学", "psychology", "cognitive", "psychotherapy", "neuroscience", "behavioral")),
+    ("哲学宗教", ("哲学", "宗教", "思想", "伦理", "逻辑", "佛学", "基督教", "道家", "儒家", "philosophy", "religion", "ethics", "theology", "metaphysics", "buddhism", "christianity", "stoicism")),
+    ("政治军事", ("政治", "军事", "战争", "国际关系", "外交", "政府", "法律", "法学", "politics", "political", "military", "war", "law", "legal", "diplomacy", "geopolitics")),
+    ("历史", ("历史", "通史", "断代史", "古代史", "近代史", "世界史", "中国史", "史记", "考古", "history", "historical", "archaeology", "civilization", "ancient", "medieval")),
+    ("科幻奇幻", ("科幻", "奇幻", "玄幻", "仙侠", "幻想", "science fiction", "sci-fi", "scifi", "fantasy", "cyberpunk", "dystopian", "speculative")),
+    ("悬疑推理", ("悬疑", "推理", "侦探", "犯罪", "惊悚", "惊险", "mystery", "thriller", "detective", "crime", "suspense")),
+    ("科学技术", ("科学", "物理", "化学", "生物", "天文", "数学", "医学", "工程", "科普", "science", "physics", "chemistry", "biology", "astronomy", "mathematics", "math", "medicine", "engineering", "technology")),
+    ("艺术", ("艺术", "摄影", "绘画", "音乐", "建筑", "设计", "电影", "美术", "书法", "art", "photography", "music", "architecture", "design", "cinema", "film", "painting")),
+    ("个人成长", ("个人成长", "自我提升", "励志", "习惯", "沟通", "效率", "时间管理", "领导力", "职场", "self-help", "self help", "personal growth", "productivity", "habits", "leadership", "career", "communication")),
+    ("教育学习", ("教育", "学习", "英语", "外语", "语言学", "考试", "考研", "托福", "雅思", "四六级", "教学", "育儿", "education", "learning", "language", "study", "teaching", "parenting")),
+    ("社会文化", ("社会", "文化", "人类学", "社会学", "传播", "媒体", "女性", "城市", "民俗", "sociology", "social", "culture", "cultural", "anthropology", "media", "gender")),
+    ("传记回忆", ("传记", "自传", "回忆录", "名人", "纪实", "biography", "autobiography", "memoir")),
+    ("生活百科", ("生活", "健康", "美食", "旅行", "地理", "运动", "健身", "家居", "养生", "烹饪", "health", "travel", "cooking", "food", "lifestyle", "fitness", "sports", "geography")),
+    ("精品小说", ("小说", "言情", "都市", "青春", "武侠", "轻小说", "故事", "fiction", "novel", "romance", "short stories", "young adult")),
+    ("文学", ("文学", "散文", "诗歌", "随笔", "戏剧", "古典文学", "外国文学", "中国文学", "名著", "literature", "literary", "poetry", "essays", "drama", "classics", "classic")),
+)
+
+
+def extract_year_from_text(text: str) -> str:
+    m = _YEAR_RE.search(str(text or ""))
+    return m.group(1) if m else ""
+
+
+def normalize_epub_category(subjects: list[str] | None) -> str:
+    """将杂乱的 EPUB <dc:subject> 归一化到精简中文分类；无法可靠识别时返回空串。"""
+    if not subjects:
+        return ""
+    tokens: list[str] = []
+    for raw in subjects:
+        for part in re.split(r"[,;/|、；]+|\s+--\s+", str(raw or "")):
+            clean = _normalize_ws(part)
+            if not clean or len(clean) > 48:
+                continue
+            low = clean.lower()
+            if low in _NOISE_SUBJECTS or re.fullmatch(r"\d+", clean):
+                continue
+            tokens.append(low)
+    for cat_name, keywords in _CATEGORY_RULES:
+        for tok in tokens:
+            for kw in keywords:
+                if kw.isascii():
+                    if re.search(rf"(?<![a-z]){re.escape(kw)}(?![a-z])", tok):
+                        return cat_name
+                elif kw in tok:
+                    return cat_name
+    return ""
+
+
+class _WordCountParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self._skip_depth = 0
+        self.count = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag.lower() in _SKIP_TAGS:
+            self._skip_depth += 1
+
+    def handle_endtag(self, tag):
+        if tag.lower() in _SKIP_TAGS and self._skip_depth > 0:
+            self._skip_depth -= 1
+
+    def handle_data(self, data):
+        if self._skip_depth > 0 or not data:
+            return
+        self.count += len(_CJK_CHAR_RE.findall(data))
+        stripped = _CJK_CHAR_RE.sub(" ", data)
+        self.count += len(_LATIN_WORD_RE.findall(stripped))
+
+
+def estimate_epub_word_count(zf: zipfile.ZipFile, spine_items: list[dict]) -> int:
+    """轻量流式估算 EPUB 总字数（中文按字、英文/数字按词），严控内存占用。"""
+    total_words = 0
+    total_bytes = 0
+    for item in spine_items:
+        href = str(item.get("href") or "")
+        if not href:
+            continue
+        try:
+            info = zf.getinfo(href)
+        except KeyError:
+            continue
+        if info.file_size <= 0 or info.file_size > _MAX_WORDCOUNT_ENTRY_BYTES:
+            continue
+        if total_bytes + info.file_size > _MAX_WORDCOUNT_TOTAL_BYTES:
+            break
+        try:
+            raw = zf.read(info)
+        except Exception:
+            continue
+        total_bytes += len(raw)
+        parser = _WordCountParser()
+        try:
+            parser.feed(_decode_bytes(raw))
+            parser.close()
+        except Exception:
+            continue
+        total_words += parser.count
+    return total_words
+
+
+def _is_image_manifest_item(zpath: str, mtype: str) -> bool:
+    if mtype.startswith("image/"):
+        return True
+    return zpath.lower().endswith((".jpg", ".jpeg", ".png", ".webp", ".gif"))
+
+
+def _find_cover_href(manifest: dict[str, tuple[str, str, str]], meta_cover_id: str, resolve_name) -> str:
+    # 1) EPUB3 properties="cover-image"
+    for zpath, mtype, props in manifest.values():
+        if "cover-image" in props.split() and _is_image_manifest_item(zpath, mtype):
+            real = resolve_name(zpath)
+            if real:
+                return real
+    # 2) EPUB2 <meta name="cover" content="<id>">
+    if meta_cover_id and meta_cover_id in manifest:
+        zpath, mtype, _ = manifest[meta_cover_id]
+        if _is_image_manifest_item(zpath, mtype):
+            real = resolve_name(zpath)
+            if real:
+                return real
+    # 3) 兜底：id 或文件名包含 cover 的图片资源
+    for item_id, (zpath, mtype, _) in manifest.items():
+        if not _is_image_manifest_item(zpath, mtype):
+            continue
+        base = posixpath.basename(zpath).lower()
+        if "cover" in item_id.lower() or "cover" in base:
+            real = resolve_name(zpath)
+            if real:
+                return real
+    return ""
+
+
+def _guess_image_ext(path: str, data: bytes) -> str:
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return ".jpg"
+    if data.startswith(b"RIFF") and data[8:12] == b"WEBP":
+        return ".webp"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return ".gif"
+    ext = posixpath.splitext(path)[1].lower()
+    return ext if ext in (".jpg", ".jpeg", ".png", ".webp", ".gif") else ".jpg"
+
+
+def extract_epub_cover_bytes(file_path: str, cover_href: str = "") -> tuple[bytes, str] | None:
+    """轻量读取 EPUB 封面图片字节与扩展名（不解压整包）。"""
+    try:
+        with zipfile.ZipFile(file_path, "r") as zf:
+            target = cover_href
+            if not target:
+                all_names = [info.filename for info in zf.infolist() if not info.is_dir()]
+                names_set = set(all_names)
+                lower_lookup = {n.lower(): n for n in all_names}
+
+                def resolve_name(candidate: str) -> str:
+                    if candidate in names_set:
+                        return candidate
+                    return lower_lookup.get(candidate.lower(), "")
+
+                opf_path = _find_opf_path(zf, names_set)
+                if not opf_path:
+                    return None
+                opf_raw = _read_zip_member_capped(zf, opf_path, max_bytes=8 * 1024 * 1024)
+                opf_root = ET.fromstring(_decode_bytes(opf_raw))
+                opf_dir = posixpath.dirname(opf_path)
+                manifest: dict[str, tuple[str, str, str]] = {}
+                meta_cover_id = ""
+                for elem in opf_root.iter():
+                    lt = _local_tag(elem.tag)
+                    if lt == "meta" and not meta_cover_id and (elem.attrib.get("name") or "").lower() == "cover":
+                        meta_cover_id = (elem.attrib.get("content") or "").strip()
+                    elif lt == "item":
+                        item_id = elem.attrib.get("id", "")
+                        href = elem.attrib.get("href", "")
+                        mtype = (elem.attrib.get("media-type") or "").lower()
+                        props = (elem.attrib.get("properties") or "").lower()
+                        zpath = _normalize_zip_path(opf_dir, href)
+                        if item_id and zpath:
+                            manifest[item_id] = (zpath, mtype, props)
+                target = _find_cover_href(manifest, meta_cover_id, resolve_name)
+            if not target:
+                return None
+            info = zf.getinfo(target)
+            if info.file_size <= 0 or info.file_size > MAX_COVER_BYTES:
+                return None
+            data = zf.read(info)
+            if not data or len(data) > MAX_COVER_BYTES:
+                return None
+            return data, _guess_image_ext(target, data)
+    except Exception:
+        return None
 
 
 def import_epub_raw_into_store(
@@ -823,16 +1078,23 @@ def import_epub_raw_into_store(
     author: str = "",
     site_name: str = "Z-Library",
     catalog_url: str = "",
+    year: str = "",
 ) -> dict:
-    """原版 EPUB 直存模式：只提取元数据/目录树，保留原始 .epub 文件供 WKWebView 渲染。"""
+    """原版 EPUB 直存模式：提取元数据/目录树/字数/封面，保留原始 .epub 文件供 WKWebView 渲染。"""
     stem = os.path.splitext(os.path.basename((filename or "").strip()))[0]
     fallback_title = (book_title or "").strip() or stem or "未命名书籍"
     meta = extract_epub_metadata(file_path, fallback_title=fallback_title)
 
     final_title = (book_title or "").strip() or meta["title"] or fallback_title
     final_author = (author or "").strip() or meta.get("author", "")
+    final_year = extract_year_from_text(year) or meta.get("published_year", "")
+    category = str(meta.get("category") or "")
+    raw_subjects = meta.get("subjects") or []
+    word_count = int(meta.get("word_count") or 0)
+    cover_href = str(meta.get("cover_href") or "")
     meta["title"] = final_title
     meta["author"] = final_author
+    meta["published_year"] = final_year
 
     clean_site = (site_name or "").strip() or "Z-Library"
     raw_id = (book_id or "").strip()
@@ -859,18 +1121,31 @@ def import_epub_raw_into_store(
         catalog_url=safe_catalog,
         source_path=file_path,
         meta=meta,
+        author=final_author,
+        published_year=final_year,
+        category=category,
+        raw_subjects=raw_subjects,
+        word_count=word_count,
     )
+    cover_res = extract_epub_cover_bytes(file_path, cover_href=cover_href)
+    if cover_res:
+        store.save_epub_cover(book_key, cover_res[0], cover_res[1])
+    else:
+        store.mark_epub_cover_missing(book_key)
     return {
         "ok": True,
         "book_key": result["book_key"],
         "book_title": final_title,
         "site_name": clean_site,
         "author": final_author,
+        "published_year": final_year,
+        "category": (result.get("book") or {}).get("category", category),
         "book_format": "epub",
         "epub_size": result["epub_size"],
         "epub_chapter_count": result["epub_chapter_count"],
         "cache_count": result["epub_chapter_count"],
-        "total_chars": 0,
+        "total_chars": word_count,
+        "word_count": word_count,
         "is_complete": 1,
         "book": result["book"],
     }
@@ -885,6 +1160,7 @@ def import_ebook_into_store(
     author: str = "",
     site_name: str = "Z-Library",
     catalog_url: str = "",
+    year: str = "",
 ) -> dict:
     ext = _detect_extension(file_path, filename)
     if ext not in (".epub", ".txt"):
@@ -901,6 +1177,8 @@ def import_ebook_into_store(
         parsed_title, raw_chapters = parse_txt_file(file_path, fallback_title=fallback_title)
 
     final_title = (book_title or "").strip() or parsed_title or fallback_title
+    final_author = (author or "").strip()
+    final_year = extract_year_from_text(year)
     clean_site = (site_name or "").strip() or "Z-Library"
     raw_id = (book_id or "").strip()
     clean_id = re.sub(r"[^A-Za-z0-9_.-]+", "_", raw_id).strip("_") if raw_id else ""
@@ -930,13 +1208,16 @@ def import_ebook_into_store(
         site_name=clean_site,
         catalog_url=safe_catalog,
         chapters=chapters_payload,
+        author=final_author,
+        published_year=final_year,
     )
     return {
         "ok": True,
         "book_key": result["book_key"],
         "book_title": final_title,
         "site_name": clean_site,
-        "author": (author or "").strip(),
+        "author": final_author,
+        "published_year": final_year,
         "cache_count": result["cache_count"],
         "total_chars": result["total_chars"],
         "is_complete": result["is_complete"],

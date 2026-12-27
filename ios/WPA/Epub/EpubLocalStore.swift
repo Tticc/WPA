@@ -51,6 +51,75 @@ final class EpubLocalStore: ObservableObject {
         bookDir(for: bookKey).appendingPathComponent("display_prefs.json")
     }
 
+    func coverFileURL(for bookKey: String) -> URL {
+        bookDir(for: bookKey).appendingPathComponent("cover.jpg")
+    }
+
+    func coverMissingMarkerURL(for bookKey: String) -> URL {
+        bookDir(for: bookKey).appendingPathComponent(".cover_missing")
+    }
+
+    private var pendingProgressURL: URL {
+        rootDir.appendingPathComponent("pending_epub_progress.json")
+    }
+
+    func hasLocalCover(bookKey: String) -> Bool {
+        fm.fileExists(atPath: coverFileURL(for: bookKey).path)
+    }
+
+    func isCoverMarkedMissing(bookKey: String) -> Bool {
+        fm.fileExists(atPath: coverMissingMarkerURL(for: bookKey).path)
+    }
+
+    func saveCoverData(_ data: Data, bookKey: String) {
+        let dir = bookDir(for: bookKey)
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let missing = coverMissingMarkerURL(for: bookKey)
+        if fm.fileExists(atPath: missing.path) { try? fm.removeItem(at: missing) }
+        try? data.write(to: coverFileURL(for: bookKey), options: .atomic)
+    }
+
+    func markCoverMissing(bookKey: String) {
+        guard !hasLocalCover(bookKey: bookKey) else { return }
+        let dir = bookDir(for: bookKey)
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? Data("0".utf8).write(to: coverMissingMarkerURL(for: bookKey), options: .atomic)
+    }
+
+    func queuePendingProgress(_ progress: EpubProgress) {
+        var map = loadPendingProgressMap()
+        map[progress.bookKey] = progress
+        if let data = try? encoder.encode(map) {
+            try? data.write(to: pendingProgressURL, options: .atomic)
+        }
+    }
+
+    private func loadPendingProgressMap() -> [String: EpubProgress] {
+        guard let data = try? Data(contentsOf: pendingProgressURL),
+              let map = try? decoder.decode([String: EpubProgress].self, from: data) else {
+            return [:]
+        }
+        return map
+    }
+
+    func flushPendingProgress(baseURL: String) async {
+        var map = loadPendingProgressMap()
+        guard !map.isEmpty else { return }
+        for (bookKey, item) in map {
+            do {
+                try await APIClient.shared.syncEpubProgress(baseURL: baseURL, progress: item)
+                if map[bookKey]?.updatedAt == item.updatedAt {
+                    map.removeValue(forKey: bookKey)
+                }
+            } catch {
+                // 保持队列，下次联网重试
+            }
+        }
+        if let data = try? encoder.encode(map) {
+            try? data.write(to: pendingProgressURL, options: .atomic)
+        }
+    }
+
     func hasLocalEpub(bookKey: String) -> Bool {
         fm.fileExists(atPath: epubFileURL(for: bookKey).path)
     }
@@ -74,9 +143,13 @@ final class EpubLocalStore: ObservableObject {
         try fm.copyItem(at: tempURL, to: tmp)
         if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
         try fm.moveItem(at: tmp, to: dest)
-        // 清空旧解压目录，确保下次打开重新解压新文件
+        // 清空旧解压目录与封面缓存，确保下次打开/刷新读取新文件
         let unpacked = unpackedDirURL(for: bookKey)
         if fm.fileExists(atPath: unpacked.path) { try? fm.removeItem(at: unpacked) }
+        let cover = coverFileURL(for: bookKey)
+        if fm.fileExists(atPath: cover.path) { try? fm.removeItem(at: cover) }
+        let missing = coverMissingMarkerURL(for: bookKey)
+        if fm.fileExists(atPath: missing.path) { try? fm.removeItem(at: missing) }
         refreshStats()
     }
 

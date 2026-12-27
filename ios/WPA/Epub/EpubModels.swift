@@ -74,7 +74,7 @@ struct EpubMetaResponse: Codable {
     let error: String?
 }
 
-struct EpubProgress: Codable, Equatable {
+struct EpubProgress: Codable, Equatable, Hashable {
     let bookKey: String
     let spineIndex: Int
     let chapterHref: String

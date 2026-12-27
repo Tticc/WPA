@@ -473,6 +473,34 @@ def make_handler(
                 self._send_json(200, {"ok": True, "book_key": book_key, "chapter_url": chapter_url})
                 return
 
+            if parsed.path == "/api/book/meta":
+                book_key = str(params.get("book_key") or "").strip()
+                if not book_key:
+                    self._send_json(400, {"ok": False, "error": "missing book_key"})
+                    return
+                category = params.get("category") if "category" in params else None
+                if category is not None:
+                    category = str(category)
+                read_finished = None
+                if "read_finished" in params:
+                    raw_rf = params.get("read_finished")
+                    if isinstance(raw_rf, bool):
+                        read_finished = raw_rf
+                    elif isinstance(raw_rf, (int, float)):
+                        read_finished = bool(raw_rf)
+                    else:
+                        read_finished = str(raw_rf).strip().lower() in ("1", "true", "yes")
+                book = store.update_book_meta(
+                    book_key=book_key,
+                    category=category,
+                    read_finished=read_finished,
+                )
+                if not book:
+                    self._send_json(404, {"ok": False, "error": "book not found"})
+                    return
+                self._send_json(200, {"ok": True, "book": book})
+                return
+
             if parsed.path == "/api/push/subscribe":
                 sub = params.get("subscription")
                 if not isinstance(sub, dict):
@@ -738,6 +766,7 @@ def make_handler(
             book_title = (qs.get("book_title", [""])[0] or "").strip()
             book_id = (qs.get("book_id", [""])[0] or "").strip()
             author = (qs.get("author", [""])[0] or "").strip()
+            year = (qs.get("year", [""])[0] or "").strip()
             site_name = (qs.get("site_name", ["Z-Library"])[0] or "").strip() or "Z-Library"
             catalog_url = (qs.get("catalog_url", [""])[0] or "").strip()
 
@@ -790,6 +819,7 @@ def make_handler(
                         author=author,
                         site_name=site_name,
                         catalog_url=catalog_url,
+                        year=year,
                     )
                 else:
                     res = ebook_importer.import_ebook_into_store(
@@ -801,6 +831,7 @@ def make_handler(
                         author=author,
                         site_name=site_name,
                         catalog_url=catalog_url,
+                        year=year,
                     )
                 self._send_json(200, res)
             except (BrokenPipeError, ConnectionResetError, TimeoutError):
@@ -898,6 +929,11 @@ def main():
         vocab_db_path=args.vocab_db,
         start_scheduler=True,
     )
+    threading.Thread(
+        target=lambda: store.backfill_books_metadata(ebook_importer),
+        name="wpa-epub-backfill",
+        daemon=True,
+    ).start()
     print(f"WPA Server listening on http://{args.host}:{args.port} (db={args.db})")
     try:
         server.serve_forever()
