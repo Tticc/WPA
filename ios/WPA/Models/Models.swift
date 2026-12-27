@@ -27,6 +27,7 @@ struct Book: Identifiable, Codable, Hashable {
     var category: String = ""
     var categorySource: String = ""
     var rawSubjects: String = ""
+    var description: String = ""
     var wordCount: Int = 0
     var readFinished: Int = 0
     var chapterIndex: Int = 0
@@ -45,10 +46,11 @@ struct Book: Identifiable, Codable, Hashable {
 
     var effectiveCategory: String {
         let trimmed = category.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty { return trimmed }
-        if isEpub { return "导入书籍" }
-        let site = siteName.trimmingCharacters(in: .whitespacesAndNewlines)
-        return site.isEmpty ? "网页小说" : "网页小说"
+        return trimmed.isEmpty ? "未分类" : trimmed
+    }
+
+    var isUnclassified: Bool {
+        category.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// 归一化阅读进度比例（0...1），手动标记已读完时固定为 1.0。
@@ -139,6 +141,7 @@ struct Book: Identifiable, Codable, Hashable {
         case category
         case categorySource = "category_source"
         case rawSubjects = "raw_subjects"
+        case description
         case wordCount = "word_count"
         case readFinished = "read_finished"
         case chapterIndex = "chapter_index"
@@ -169,6 +172,7 @@ struct Book: Identifiable, Codable, Hashable {
         category = try c.decodeIfPresent(String.self, forKey: .category) ?? ""
         categorySource = try c.decodeIfPresent(String.self, forKey: .categorySource) ?? ""
         rawSubjects = try c.decodeIfPresent(String.self, forKey: .rawSubjects) ?? ""
+        description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
         wordCount = try c.decodeIfPresent(Int.self, forKey: .wordCount) ?? 0
         readFinished = try c.decodeIfPresent(Int.self, forKey: .readFinished) ?? 0
         chapterIndex = try c.decodeIfPresent(Int.self, forKey: .chapterIndex) ?? 0

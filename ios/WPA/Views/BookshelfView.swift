@@ -35,6 +35,8 @@ struct BookshelfView: View {
     @State private var tocBook: Book?
     @State private var categoryBook: Book?
     @State private var bookToDelete: Book?
+    @AppStorage("wpa_bookshelf_auto_classify") private var autoClassifyNewBooks: Bool = false
+    @State private var isClassifying: Bool = false
     @ObservedObject var zlibService: ZLibraryWebService
     @State private var refreshID = UUID()
 
@@ -61,6 +63,14 @@ struct BookshelfView: View {
 
     private var offlineBookCount: Int {
         books.filter { isBookOfflineReady($0) }.count
+    }
+
+    private var unclassifiedBooks: [Book] {
+        books.filter { $0.isUnclassified }
+    }
+
+    private var autoClassifiableBooks: [Book] {
+        books.filter { $0.categorySource != "manual" }
     }
 
     var body: some View {
@@ -124,13 +134,41 @@ struct BookshelfView: View {
                     Button {
                         Task { await refreshBooks() }
                     } label: {
-                        if isLoading {
+                        if isLoading || isClassifying {
                             ProgressView()
                         } else {
                             Image(systemName: "arrow.clockwise")
                         }
                     }
                     .accessibilityLabel("刷新书架")
+
+                    Menu {
+                        Button {
+                            Task { await runAIClassify(targets: unclassifiedBooks, label: "未分类书籍") }
+                        } label: {
+                            Label(
+                                unclassifiedBooks.isEmpty ? "AI 分类（无未分类）" : "AI 分类未分类书籍（\(unclassifiedBooks.count) 本）",
+                                systemImage: "sparkles"
+                            )
+                        }
+                        .disabled(isClassifying || unclassifiedBooks.isEmpty)
+
+                        Toggle(isOn: $autoClassifyNewBooks) {
+                            Label("新书导入后自动 AI 分类", systemImage: "wand.and.stars")
+                        }
+
+                        Divider()
+
+                        Button {
+                            Task { await runAIClassify(targets: autoClassifiableBooks, label: "非手动书籍") }
+                        } label: {
+                            Label("重分非手动书籍（保留手动）", systemImage: "arrow.triangle.2.circlepath")
+                        }
+                        .disabled(isClassifying || autoClassifiableBooks.isEmpty)
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .accessibilityLabel("书架更多操作")
                 }
             }
             .navigationDestination(item: $activeDestination) { dest in
@@ -155,7 +193,9 @@ struct BookshelfView: View {
                     onTogglePin: { book in Task { await togglePin(book) } },
                     onEditCategory: { categoryBook = $0 },
                     onToggleReadFinished: { book in Task { await toggleReadFinished(book) } },
-                    onDelete: { bookToDelete = $0 }
+                    onDelete: { bookToDelete = $0 },
+                    onAIClassify: { Task { await runAIClassify(targets: unclassifiedBooks, label: "未分类书籍") } },
+                    isClassifying: isClassifying
                 )
             }
             .onChange(of: activeDestination) { _, dest in
@@ -479,6 +519,11 @@ struct BookshelfView: View {
             } else {
                 toastMessage = "已入库《\(res.bookTitle)》（\(res.cacheCount) 章），可长按离线缓存全本"
             }
+            if autoClassifyNewBooks,
+               let imported = books.first(where: { $0.bookKey == res.bookKey }),
+               imported.isUnclassified {
+                await runAIClassify(targets: [imported], label: "新导入书籍")
+            }
         }
     }
 
@@ -558,6 +603,36 @@ struct BookshelfView: View {
             toastMessage = count > 0 ? "《\(book.bookTitle)》新增离线 \(count) 章（永久保留）" : "《\(book.bookTitle)》已全部在本机离线"
         } catch {
             toastMessage = "离线下载失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func runAIClassify(targets: [Book], label: String) async {
+        guard !isClassifying else { return }
+        guard !targets.isEmpty else {
+            toastMessage = "当前没有需要分类的书籍"
+            return
+        }
+        isClassifying = true
+        toastMessage = "正在用 AI 分类 \(targets.count) 本\(label)…"
+        defer { isClassifying = false }
+        do {
+            let summary = try await BookshelfAIClassifier.classifyBooks(
+                targets,
+                baseURL: settings.normalizedBaseURL
+            )
+            for updated in summary.updatedBooks {
+                replaceBook(updated)
+            }
+            if summary.updatedCount > 0 {
+                var msg = "AI 已分类 \(summary.updatedCount) 本"
+                if summary.failedCount > 0 { msg += "，失败 \(summary.failedCount) 本" }
+                if summary.skippedCount > 0 { msg += "，跳过 \(summary.skippedCount) 本" }
+                toastMessage = msg
+            } else {
+                toastMessage = "AI 未识别出有效分类（跳过 \(summary.skippedCount) 本）"
+            }
+        } catch {
+            toastMessage = "AI 分类失败：\(error.localizedDescription)"
         }
     }
 

@@ -174,6 +174,42 @@ final class AgentLLMClient: @unchecked Sendable {
         )
     }
 
+    /// 供外部功能按已保存的模型配置做一次性纯文本 JSON 推理（不暴露密钥，不耦合业务类型）。
+    @MainActor
+    static func completeJSONWithSavedConfig(
+        systemPrompt: String,
+        userPrompt: String,
+        maxTokens: Int = 1024,
+        timeout: TimeInterval = 45
+    ) async throws -> String {
+        let store = AgentConfigStore()
+        guard store.hasValidConfiguration else {
+            throw AgentLLMError.missingAPIKey
+        }
+        var cfg = store.config
+        cfg.streamEnabled = false
+        let apiKey = store.currentAPIKey
+        let client = AgentLLMClient()
+        let finalConfig = cfg
+        let result = try await client.request(
+            messages: [AgentMessage(role: .user, content: userPrompt)],
+            systemPrompt: systemPrompt,
+            config: finalConfig,
+            apiKey: apiKey,
+            toolsSnapshot: AgentToolRegistrySnapshot(definitions: [], toolsByName: [:]),
+            timeout: timeout,
+            maxAttempts: 2,
+            optionsBuilder: { modelName in
+                var opt = finalConfig.titleRequestOptions(for: modelName)
+                opt.maxTokens = maxTokens
+                return opt
+            },
+            isAuxiliary: true,
+            onDelta: { _ in }
+        )
+        return result.content
+    }
+
     private func request(
         messages: [AgentMessage],
         systemPrompt: String,

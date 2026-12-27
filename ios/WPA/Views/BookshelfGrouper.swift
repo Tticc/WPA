@@ -38,12 +38,15 @@ struct BookshelfGroup: Identifiable, Hashable {
 }
 
 enum BookshelfGrouper {
+    static let unclassifiedCategory = "未分类"
+
+    /// 17 个固定题材分类（微信读书 14 类 + 科幻奇幻 / 悬疑推理 / 传记回忆）。
     static let presetCategories: [String] = [
         "文学", "精品小说", "科幻奇幻", "悬疑推理",
         "历史", "社会文化", "心理", "哲学宗教",
         "经济理财", "计算机", "科学技术", "艺术",
         "个人成长", "教育学习", "政治军事", "传记回忆",
-        "生活百科", "导入书籍", "网页小说"
+        "生活百科"
     ]
 
     // MARK: - 默认（保持置顶 + 最近阅读顺序）
@@ -195,6 +198,8 @@ enum BookshelfGrouper {
             map[book.effectiveCategory, default: []].append(book)
         }
         return map.keys.sorted { lhs, rhs in
+            if lhs == unclassifiedCategory { return false }
+            if rhs == unclassifiedCategory { return true }
             let lc = map[lhs]?.count ?? 0
             let rc = map[rhs]?.count ?? 0
             if lc != rc { return lc > rc }

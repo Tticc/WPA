@@ -127,11 +127,13 @@ struct BookshelfCategorySheet: View {
     private var sourceHint: String {
         switch book.categorySource {
         case "manual":
-            return "当前为手动分类：\(book.category)"
+            return "当前为手动分类（不会被自动/AI 分类覆盖）：\(book.category)"
+        case "ai":
+            return "当前由 AI 自动分类：\(book.category)"
         case "epub":
             return "当前由 EPUB 元数据自动识别：\(book.category)"
         default:
-            return "当前无分类元数据，默认归入：\(book.effectiveCategory)"
+            return "当前未分类，可手动选择或使用 AI 批量分类"
         }
     }
 }

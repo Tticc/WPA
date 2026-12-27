@@ -10,6 +10,8 @@ struct BookshelfGroupDetailView: View {
     let onEditCategory: (Book) -> Void
     let onToggleReadFinished: (Book) -> Void
     let onDelete: (Book) -> Void
+    var onAIClassify: (() -> Void)? = nil
+    var isClassifying: Bool = false
 
     @EnvironmentObject private var localStore: LocalStore
     @EnvironmentObject private var epubStore: EpubLocalStore
@@ -22,7 +24,36 @@ struct BookshelfGroupDetailView: View {
 
     var body: some View {
         ScrollView {
-            LazyVGrid(columns: columns, alignment: .leading, spacing: AppTheme.Spacing.md) {
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
+                if title == BookshelfGrouper.unclassifiedCategory, !books.isEmpty, let onAIClassify {
+                    Button(action: onAIClassify) {
+                        HStack(spacing: AppTheme.Spacing.xs) {
+                            if isClassifying {
+                                ProgressView().scaleEffect(0.85)
+                            } else {
+                                Image(systemName: "sparkles")
+                                    .foregroundStyle(AppTheme.positiveText)
+                            }
+                            Text(isClassifying ? "AI 分类中…" : "AI 补全分类（\(books.count) 本）")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(AppTheme.primaryText)
+                            Spacer()
+                        }
+                        .padding(.horizontal, AppTheme.Spacing.md)
+                        .frame(minHeight: AppTheme.ControlSize.regular)
+                        .background(AppTheme.softPillBackground)
+                        .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.md, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: AppTheme.Radius.md, style: .continuous)
+                                .stroke(AppTheme.softPillBorder, lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isClassifying)
+                    .padding(.horizontal, AppTheme.Spacing.md)
+                }
+
+                LazyVGrid(columns: columns, alignment: .leading, spacing: AppTheme.Spacing.md) {
                 ForEach(books) { book in
                     let isOffline = book.isEpub
                         ? epubStore.hasLocalEpub(bookKey: book.bookKey)
@@ -53,6 +84,7 @@ struct BookshelfGroupDetailView: View {
                 }
             }
             .padding(.horizontal, AppTheme.Spacing.md)
+            }
             .padding(.top, AppTheme.Spacing.sm)
             .padding(.bottom, AppTheme.Spacing.xxl)
         }

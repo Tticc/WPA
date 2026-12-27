@@ -481,6 +481,9 @@ def make_handler(
                 category = params.get("category") if "category" in params else None
                 if category is not None:
                     category = str(category)
+                category_source = params.get("category_source")
+                if category_source is not None:
+                    category_source = str(category_source)
                 read_finished = None
                 if "read_finished" in params:
                     raw_rf = params.get("read_finished")
@@ -494,6 +497,7 @@ def make_handler(
                     book_key=book_key,
                     category=category,
                     read_finished=read_finished,
+                    category_source=category_source,
                 )
                 if not book:
                     self._send_json(404, {"ok": False, "error": "book not found"})

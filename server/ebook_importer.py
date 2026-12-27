@@ -677,6 +677,7 @@ def extract_epub_metadata(file_path: str, fallback_title: str = "") -> dict:
         parsed_title = ""
         parsed_author = ""
         parsed_year = ""
+        parsed_description = ""
         raw_subjects: list[str] = []
         meta_cover_id = ""
         cover_href = ""
@@ -711,6 +712,11 @@ def extract_epub_metadata(file_path: str, fallback_title: str = "") -> dict:
                     s = _normalize_ws("".join(elem.itertext()))
                     if s and s not in raw_subjects:
                         raw_subjects.append(s)
+                elif lt == "description" and not parsed_description:
+                    raw_desc = "".join(elem.itertext())
+                    cleaned_desc = _normalize_ws(re.sub(r"<[^>]+>", " ", raw_desc))
+                    if cleaned_desc:
+                        parsed_description = cleaned_desc[:400]
                 elif lt == "meta" and not meta_cover_id:
                     if (elem.attrib.get("name") or "").lower() == "cover":
                         cid = (elem.attrib.get("content") or "").strip()
@@ -827,11 +833,12 @@ def extract_epub_metadata(file_path: str, fallback_title: str = "") -> dict:
         word_count = estimate_epub_word_count(zf, spine_items)
 
     final_title = parsed_title or fallback_title or "未命名书籍"
-    category = normalize_epub_category(raw_subjects)
+    category = normalize_epub_category(raw_subjects, description=parsed_description)
     return {
         "title": final_title,
         "author": parsed_author,
         "published_year": parsed_year,
+        "description": parsed_description,
         "subjects": raw_subjects[:20],
         "category": category,
         "cover_href": cover_href,
@@ -897,28 +904,37 @@ def extract_year_from_text(text: str) -> str:
     return m.group(1) if m else ""
 
 
-def normalize_epub_category(subjects: list[str] | None) -> str:
-    """将杂乱的 EPUB <dc:subject> 归一化到精简中文分类；无法可靠识别时返回空串。"""
-    if not subjects:
-        return ""
-    tokens: list[str] = []
-    for raw in subjects:
-        for part in re.split(r"[,;/|、；]+|\s+--\s+", str(raw or "")):
-            clean = _normalize_ws(part)
-            if not clean or len(clean) > 48:
-                continue
-            low = clean.lower()
-            if low in _NOISE_SUBJECTS or re.fullmatch(r"\d+", clean):
-                continue
-            tokens.append(low)
+def _match_category_in_texts(texts: list[str]) -> str:
     for cat_name, keywords in _CATEGORY_RULES:
-        for tok in tokens:
+        for tok in texts:
             for kw in keywords:
                 if kw.isascii():
                     if re.search(rf"(?<![a-z]){re.escape(kw)}(?![a-z])", tok):
                         return cat_name
                 elif kw in tok:
                     return cat_name
+    return ""
+
+
+def normalize_epub_category(subjects: list[str] | None, description: str = "") -> str:
+    """将 EPUB <dc:subject>（兜底参考 <dc:description>）归一化到 17 个中文分类。"""
+    tokens: list[str] = []
+    if subjects:
+        for raw in subjects:
+            for part in re.split(r"[,;/|、；]+|\s+--\s+", str(raw or "")):
+                clean = _normalize_ws(part)
+                if not clean or len(clean) > 48:
+                    continue
+                low = clean.lower()
+                if low in _NOISE_SUBJECTS or re.fullmatch(r"\d+", clean):
+                    continue
+                tokens.append(low)
+    matched = _match_category_in_texts(tokens)
+    if matched:
+        return matched
+    desc_clean = _normalize_ws(description).lower()
+    if desc_clean:
+        return _match_category_in_texts([desc_clean])
     return ""
 
 
@@ -1090,6 +1106,7 @@ def import_epub_raw_into_store(
     final_year = extract_year_from_text(year) or meta.get("published_year", "")
     category = str(meta.get("category") or "")
     raw_subjects = meta.get("subjects") or []
+    description = str(meta.get("description") or "")
     word_count = int(meta.get("word_count") or 0)
     cover_href = str(meta.get("cover_href") or "")
     meta["title"] = final_title
@@ -1125,6 +1142,7 @@ def import_epub_raw_into_store(
         published_year=final_year,
         category=category,
         raw_subjects=raw_subjects,
+        description=description,
         word_count=word_count,
     )
     cover_res = extract_epub_cover_bytes(file_path, cover_href=cover_href)

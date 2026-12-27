@@ -494,10 +494,14 @@ class EbookImportTest(unittest.TestCase):
         self.assertEqual(before_tmps, after_tmps)
 
     def test_epub_metadata_cover_and_manual_overrides(self):
-        # 1. 分类归一化与噪音过滤
+        # 1. 分类归一化与噪音过滤（含 description 兜底）
         self.assertEqual(ebook_importer.normalize_epub_category(["Calibre", "2024", "Science Fiction"]), "科幻奇幻")
         self.assertEqual(ebook_importer.normalize_epub_category(["计算机", "编程"]), "计算机")
         self.assertEqual(ebook_importer.normalize_epub_category(["General", "Unknown", "ebook"]), "")
+        self.assertEqual(
+            ebook_importer.normalize_epub_category([], description="本书是一部系统讲解心理学与认知行为的经典著作。"),
+            "心理",
+        )
 
         # 2. 构造带 cover、dc:subject、dc:date 与中英文正文的 EPUB
         with tempfile.TemporaryDirectory() as td:
@@ -518,6 +522,7 @@ class EbookImportTest(unittest.TestCase):
                 "<dc:date>2006-09-01</dc:date>"
                 "<dc:subject>Calibre</dc:subject>"
                 "<dc:subject>中国历史</dc:subject>"
+                "<dc:description>&lt;p&gt;讲述明朝三百年兴衰的通俗历史读物&lt;/p&gt;</dc:description>"
                 "</metadata>"
                 "<manifest>"
                 '<item id="cov" href="Images/cover.jpg" media-type="image/jpeg" properties="cover-image"/>'
@@ -620,3 +625,50 @@ class EbookImportTest(unittest.TestCase):
         self.assertEqual(re_res["book"]["category"], "社会文化")
         self.assertEqual(re_res["book"]["category_source"], "manual")
         self.assertEqual(re_res["book"]["created_at"], created_at_orig)
+        self.assertIn("明朝三百年", re_res["book"]["description"])
+
+        # 7. AI 分类绝不能覆盖 manual 分类
+        ai_blocked_req = urllib.request.Request(
+            self._url("/api/book/meta"),
+            data=json.dumps(
+                {"book_key": "zlib::ming001", "category": "文学", "category_source": "ai"}
+            ).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(ai_blocked_req) as resp:
+            blocked_res = json.loads(resp.read().decode("utf-8"))
+        self.assertEqual(blocked_res["book"]["category"], "社会文化")
+        self.assertEqual(blocked_res["book"]["category_source"], "manual")
+
+        # 8. AI 分类可更新未分类/清除后的书籍，且重新导入不覆盖 ai 分类
+        clear_req = urllib.request.Request(
+            self._url("/api/book/meta"),
+            data=json.dumps({"book_key": "zlib::ming001", "category": ""}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        urllib.request.urlopen(clear_req).read()
+        ai_ok_req = urllib.request.Request(
+            self._url("/api/book/meta"),
+            data=json.dumps(
+                {"book_key": "zlib::ming001", "category": "历史", "category_source": "ai"}
+            ).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(ai_ok_req) as resp:
+            ai_ok_res = json.loads(resp.read().decode("utf-8"))
+        self.assertEqual(ai_ok_res["book"]["category"], "历史")
+        self.assertEqual(ai_ok_res["book"]["category_source"], "ai")
+
+        req3 = urllib.request.Request(
+            self._url(f"/api/import/ebook?{qs}"),
+            data=epub_bytes,
+            headers={"Content-Type": "application/octet-stream"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req3) as resp:
+            re_ai_res = json.loads(resp.read().decode("utf-8"))
+        self.assertEqual(re_ai_res["book"]["category"], "历史")
+        self.assertEqual(re_ai_res["book"]["category_source"], "ai")

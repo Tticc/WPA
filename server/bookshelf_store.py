@@ -210,6 +210,7 @@ class BookshelfStore:
                 ("category", "TEXT NOT NULL DEFAULT ''"),
                 ("category_source", "TEXT NOT NULL DEFAULT ''"),
                 ("raw_subjects", "TEXT NOT NULL DEFAULT ''"),
+                ("description", "TEXT NOT NULL DEFAULT ''"),
                 ("word_count", "INTEGER NOT NULL DEFAULT 0"),
                 ("read_finished", "INTEGER NOT NULL DEFAULT 0"),
             ):
@@ -1022,6 +1023,7 @@ class BookshelfStore:
         published_year: str = "",
         category: str = "",
         raw_subjects: list[str] | None = None,
+        description: str = "",
         word_count: int = 0,
     ) -> dict:
         """原子保存原始 .epub 文件与轻量元数据/目录 JSON，并登记到 books 表。"""
@@ -1041,6 +1043,7 @@ class BookshelfStore:
         clean_category = (category or "").strip() or str(meta.get("category") or "").strip()
         cat_source = "epub" if clean_category else ""
         subjects_json = json.dumps(raw_subjects or [], ensure_ascii=False) if raw_subjects else ""
+        clean_desc = (description or "").strip()[:400]
         clean_wc = max(0, int(word_count or 0))
         safe_catalog = canonicalize_chapter_url(catalog_url) if is_safe_http_url(catalog_url) else ""
         chapter_count = len(spine)
@@ -1074,8 +1077,8 @@ class BookshelfStore:
                     book_key, book_title, site_name, chapter_title,
                     chapter_url, catalog_url, pinned, updated_at, created_at,
                     book_format, epub_size, epub_chapter_count,
-                    author, published_year, category, category_source, raw_subjects, word_count
-                ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, 'epub', ?, ?, ?, ?, ?, ?, ?, ?)
+                    author, published_year, category, category_source, raw_subjects, description, word_count
+                ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, 'epub', ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(book_key) DO UPDATE SET
                     book_title = excluded.book_title,
                     site_name = CASE WHEN excluded.site_name != '' THEN excluded.site_name ELSE books.site_name END,
@@ -1088,9 +1091,10 @@ class BookshelfStore:
                     epub_chapter_count = excluded.epub_chapter_count,
                     author = CASE WHEN excluded.author != '' THEN excluded.author ELSE books.author END,
                     published_year = CASE WHEN excluded.published_year != '' THEN excluded.published_year ELSE books.published_year END,
-                    category = CASE WHEN books.category_source = 'manual' THEN books.category WHEN excluded.category != '' THEN excluded.category ELSE books.category END,
-                    category_source = CASE WHEN books.category_source = 'manual' THEN books.category_source WHEN excluded.category != '' THEN 'epub' ELSE books.category_source END,
+                    category = CASE WHEN books.category_source IN ('manual', 'ai') THEN books.category WHEN excluded.category != '' THEN excluded.category ELSE books.category END,
+                    category_source = CASE WHEN books.category_source IN ('manual', 'ai') THEN books.category_source WHEN excluded.category != '' THEN 'epub' ELSE books.category_source END,
                     raw_subjects = CASE WHEN excluded.raw_subjects != '' THEN excluded.raw_subjects ELSE books.raw_subjects END,
+                    description = CASE WHEN excluded.description != '' THEN excluded.description ELSE books.description END,
                     word_count = CASE WHEN excluded.word_count > 0 THEN excluded.word_count ELSE books.word_count END
                 """,
                 (
@@ -1109,11 +1113,12 @@ class BookshelfStore:
                     clean_category,
                     cat_source,
                     subjects_json,
+                    clean_desc,
                     clean_wc,
                 ),
             )
             self._conn.execute("DELETE FROM app_settings WHERE k = ?", (f"epub_prog::{clean_key}",))
-            self._conn.execute("DELETE FROM app_settings WHERE k = ?", (f"epub_meta_backfilled_v1::{clean_key}",))
+            self._conn.execute("DELETE FROM app_settings WHERE k = ?", (f"epub_meta_backfilled_v2::{clean_key}",))
             self._conn.commit()
         book = self.get_book(clean_key)
         return {
@@ -1129,38 +1134,51 @@ class BookshelfStore:
         book_key: str,
         category: str | None = None,
         read_finished: bool | None = None,
+        category_source: str | None = None,
     ) -> dict | None:
         clean_key = (book_key or "").strip()
         if not clean_key:
             return None
-        updates = []
-        values = []
-        if category is not None:
-            clean_cat = (category or "").strip()[:32]
-            if clean_cat:
-                updates.extend(["category = ?", "category_source = ?"])
-                values.extend([clean_cat, "manual"])
-            else:
-                updates.extend(["category = ?", "category_source = ?"])
-                values.extend(["", ""])
-        if read_finished is not None:
-            updates.append("read_finished = ?")
-            values.append(1 if read_finished else 0)
-        if not updates:
-            return self.get_book(clean_key)
-        values.append(clean_key)
+        requested_source = (category_source or "manual").strip().lower()
+        if requested_source not in ("manual", "ai"):
+            requested_source = "manual"
         with self._lock:
-            cur = self._conn.execute(
-                f"UPDATE books SET {', '.join(updates)} WHERE book_key = ?",
-                tuple(values),
-            )
-            self._conn.commit()
-            if cur.rowcount == 0:
+            existing = self._conn.execute(
+                "SELECT category_source FROM books WHERE book_key = ?",
+                (clean_key,),
+            ).fetchone()
+            if not existing:
                 return None
+            updates = []
+            values = []
+            if category is not None:
+                clean_cat = (category or "").strip()[:32]
+                # AI 分类绝不能覆盖用户手动锁定的分类
+                if requested_source == "ai":
+                    if existing["category_source"] != "manual" and clean_cat:
+                        updates.extend(["category = ?", "category_source = ?"])
+                        values.extend([clean_cat, "ai"])
+                else:
+                    if clean_cat:
+                        updates.extend(["category = ?", "category_source = ?"])
+                        values.extend([clean_cat, "manual"])
+                    else:
+                        updates.extend(["category = ?", "category_source = ?"])
+                        values.extend(["", ""])
+            if read_finished is not None:
+                updates.append("read_finished = ?")
+                values.append(1 if read_finished else 0)
+            if updates:
+                values.append(clean_key)
+                self._conn.execute(
+                    f"UPDATE books SET {', '.join(updates)} WHERE book_key = ?",
+                    tuple(values),
+                )
+                self._conn.commit()
         return self.get_book(clean_key)
 
     def backfill_books_metadata(self, importer_module) -> int:
-        """启动时幂等回填存量 EPUB 的作者、出版年、分类、字数与封面（绝不覆盖手动分类）。"""
+        """启动时幂等回填存量 EPUB 的作者、出版年、简介、分类、字数与封面（绝不覆盖手动/AI分类）。"""
         with self._lock:
             rows = self._conn.execute(
                 """
@@ -1170,9 +1188,9 @@ class BookshelfStore:
                 """
             ).fetchall()
             done_keys = {
-                r["k"][len("epub_meta_backfilled_v1::"):]
+                r["k"][len("epub_meta_backfilled_v2::"):]
                 for r in self._conn.execute(
-                    "SELECT k FROM app_settings WHERE k LIKE 'epub_meta_backfilled_v1::%'"
+                    "SELECT k FROM app_settings WHERE k LIKE 'epub_meta_backfilled_v2::%'"
                 ).fetchall()
             }
         updated = 0
@@ -1187,6 +1205,7 @@ class BookshelfStore:
                 meta = importer_module.extract_epub_metadata(epub_path, fallback_title=row["book_title"])
                 clean_author = str(meta.get("author") or "").strip()
                 clean_year = str(meta.get("published_year") or "").strip()
+                clean_desc = str(meta.get("description") or "").strip()[:400]
                 clean_cat = str(meta.get("category") or "").strip()
                 raw_subjects = meta.get("subjects") or []
                 subjects_json = json.dumps(raw_subjects, ensure_ascii=False) if raw_subjects else ""
@@ -1205,8 +1224,9 @@ class BookshelfStore:
                         UPDATE books SET
                             author = CASE WHEN author = '' AND ? != '' THEN ? ELSE author END,
                             published_year = CASE WHEN published_year = '' AND ? != '' THEN ? ELSE published_year END,
-                            category = CASE WHEN category_source = 'manual' THEN category WHEN category = '' AND ? != '' THEN ? ELSE category END,
-                            category_source = CASE WHEN category_source = 'manual' THEN category_source WHEN category = '' AND ? != '' THEN 'epub' ELSE category_source END,
+                            description = CASE WHEN description = '' AND ? != '' THEN ? ELSE description END,
+                            category = CASE WHEN category_source IN ('manual', 'ai') THEN category WHEN category = '' AND ? != '' THEN ? ELSE category END,
+                            category_source = CASE WHEN category_source IN ('manual', 'ai') THEN category_source WHEN category = '' AND ? != '' THEN 'epub' ELSE category_source END,
                             raw_subjects = CASE WHEN raw_subjects = '' AND ? != '' THEN ? ELSE raw_subjects END,
                             word_count = CASE WHEN word_count = 0 AND ? > 0 THEN ? ELSE word_count END
                         WHERE book_key = ?
@@ -1214,6 +1234,7 @@ class BookshelfStore:
                         (
                             clean_author, clean_author,
                             clean_year, clean_year,
+                            clean_desc, clean_desc,
                             clean_cat, clean_cat,
                             clean_cat,
                             subjects_json, subjects_json,
@@ -1223,7 +1244,7 @@ class BookshelfStore:
                     )
                     self._conn.execute(
                         "INSERT INTO app_settings (k, v) VALUES (?, '1') ON CONFLICT(k) DO UPDATE SET v = '1'",
-                        (f"epub_meta_backfilled_v1::{bk}",),
+                        (f"epub_meta_backfilled_v2::{bk}",),
                     )
                     self._conn.commit()
                 updated += 1

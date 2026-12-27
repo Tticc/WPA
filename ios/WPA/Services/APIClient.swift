@@ -396,11 +396,13 @@ final class APIClient {
         baseURL: String,
         bookKey: String,
         category: String? = nil,
+        categorySource: String? = nil,
         readFinished: Bool? = nil
     ) async throws -> Book? {
         let url = try makeURL(baseURL: baseURL, path: "/api/book/meta")
         var body: [String: Any] = ["book_key": bookKey]
         if let category { body["category"] = category }
+        if let categorySource { body["category_source"] = categorySource }
         if let readFinished { body["read_finished"] = readFinished }
         let resp = try await requestJSON(BookMetaResponse.self, url: url, method: "POST", body: body)
         return resp.book
