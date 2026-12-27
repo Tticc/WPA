@@ -122,3 +122,20 @@ struct EpubProgressResponse: Codable {
     let ok: Bool
     let progress: EpubProgress?
 }
+
+struct EpubDisplayPrefs: Codable, Equatable {
+    var convertToSimplified: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case convertToSimplified = "convert_to_simplified"
+    }
+
+    init(convertToSimplified: Bool = false) {
+        self.convertToSimplified = convertToSimplified
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        convertToSimplified = try c.decodeIfPresent(Bool.self, forKey: .convertToSimplified) ?? false
+    }
+}

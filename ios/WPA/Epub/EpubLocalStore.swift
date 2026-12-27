@@ -47,6 +47,10 @@ final class EpubLocalStore: ObservableObject {
         bookDir(for: bookKey).appendingPathComponent("progress.json")
     }
 
+    func displayPrefsFileURL(for bookKey: String) -> URL {
+        bookDir(for: bookKey).appendingPathComponent("display_prefs.json")
+    }
+
     func hasLocalEpub(bookKey: String) -> Bool {
         fm.fileExists(atPath: epubFileURL(for: bookKey).path)
     }
@@ -100,6 +104,32 @@ final class EpubLocalStore: ObservableObject {
     func loadProgress(bookKey: String) -> EpubProgress? {
         guard let data = try? Data(contentsOf: progressFileURL(for: bookKey)) else { return nil }
         return try? decoder.decode(EpubProgress.self, from: data)
+    }
+
+    func loadDisplayPrefs(bookKey: String) -> EpubDisplayPrefs {
+        guard let data = try? Data(contentsOf: displayPrefsFileURL(for: bookKey)),
+              let prefs = try? decoder.decode(EpubDisplayPrefs.self, from: data) else {
+            return EpubDisplayPrefs()
+        }
+        return prefs
+    }
+
+    func saveDisplayPrefs(_ prefs: EpubDisplayPrefs, bookKey: String) {
+        let dir = bookDir(for: bookKey)
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        if let data = try? encoder.encode(prefs) {
+            try? data.write(to: displayPrefsFileURL(for: bookKey), options: .atomic)
+        }
+    }
+
+    func isTraditionalToSimplifiedEnabled(bookKey: String) -> Bool {
+        loadDisplayPrefs(bookKey: bookKey).convertToSimplified
+    }
+
+    func setTraditionalToSimplified(_ enabled: Bool, bookKey: String) {
+        var prefs = loadDisplayPrefs(bookKey: bookKey)
+        prefs.convertToSimplified = enabled
+        saveDisplayPrefs(prefs, bookKey: bookKey)
     }
 
     func ensureUnpacked(bookKey: String) async throws -> URL {

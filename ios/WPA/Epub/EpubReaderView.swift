@@ -26,8 +26,13 @@ struct EpubReaderView: View {
     @State private var previewImageURL: URL?
     @State private var scrollForwardToken: Int = 0
     @State private var userInteracted: Bool = false
+    @State private var convertToSimplified: Bool = false
 
     @State private var syncTask: Task<Void, Never>?
+
+    private func displayText(_ text: String) -> String {
+        convertToSimplified ? ChineseScriptConverter.shared.convert(text) : text
+    }
 
     private var theme: ReaderTheme { settings.theme }
     private var currentSpine: EpubSpineItem? {
@@ -84,6 +89,7 @@ struct EpubReaderView: View {
                     initialFragment: pendingFragment,
                     hasPrev: currentSpineIndex > 0,
                     hasNext: meta.map { currentSpineIndex < $0.spine.count - 1 } ?? false,
+                    convertToSimplified: convertToSimplified,
                     scrollForwardToken: scrollForwardToken,
                     onTap: { ratioY in
                         handleReaderTap(ratioY: ratioY)
@@ -138,7 +144,8 @@ struct EpubReaderView: View {
                 EpubTOCView(
                     bookTitle: book.bookTitle,
                     toc: meta.toc,
-                    currentHref: currentSpine?.href ?? ""
+                    currentHref: currentSpine?.href ?? "",
+                    convertToSimplified: convertToSimplified
                 ) { item in
                     jumpTo(href: item.href, fragment: item.fragment)
                 }
@@ -146,7 +153,7 @@ struct EpubReaderView: View {
         }
         .sheet(isPresented: $showSettings) {
             settingsSheet
-                .presentationDetents([.height(340)])
+                .presentationDetents([.height(440), .large])
         }
         .fullScreenCover(isPresented: Binding(
             get: { previewImageURL != nil },
@@ -178,12 +185,12 @@ struct EpubReaderView: View {
             .accessibilityLabel("返回书架")
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(currentSpine?.title ?? book.bookTitle)
+                Text(displayText(currentSpine?.title ?? book.bookTitle))
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(theme.textColor)
                     .lineLimit(1)
                 if let meta {
-                    Text("\(book.bookTitle) · \(currentSpineIndex + 1)/\(meta.spine.count)")
+                    Text("\(displayText(book.bookTitle)) · \(currentSpineIndex + 1)/\(meta.spine.count)")
                         .font(.caption2)
                         .foregroundStyle(theme.secondaryTextColor)
                         .lineLimit(1)
@@ -310,6 +317,19 @@ struct EpubReaderView: View {
 
                     Toggle("点击下半屏向下翻页", isOn: $settings.tapToPage)
                 }
+
+                Section {
+                    Toggle("繁体转简体", isOn: Binding(
+                        get: { convertToSimplified },
+                        set: { toggleTraditionalToSimplified($0) }
+                    ))
+                } header: {
+                    Text("繁简转换")
+                } footer: {
+                    Text("按本书记忆（OpenCC t2s），仅转换显示文字，不修改原书；自动回退系统简体字体以防缺字。")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.secondaryText)
+                }
             }
             .navigationTitle("EPUB 排版设置")
             .navigationBarTitleDisplayMode(.inline)
@@ -362,6 +382,7 @@ struct EpubReaderView: View {
             }
 
             let localProg = epubStore.loadProgress(bookKey: book.bookKey)
+            self.convertToSimplified = epubStore.isTraditionalToSimplifiedEnabled(bookKey: book.bookKey)
             self.meta = finalMeta
             self.unpackedRoot = unpacked
             applyInitialPosition(meta: finalMeta, progress: localProg)
@@ -411,6 +432,14 @@ struct EpubReaderView: View {
             pendingRestoreRatio = 0
             currentScrollRatio = 0
         }
+    }
+
+    private func toggleTraditionalToSimplified(_ enabled: Bool) {
+        guard enabled != convertToSimplified else { return }
+        pendingFragment = ""
+        pendingRestoreRatio = currentScrollRatio
+        epubStore.setTraditionalToSimplified(enabled, bookKey: book.bookKey)
+        convertToSimplified = enabled
     }
 
     private func handleReaderTap(ratioY: Double) {
@@ -513,6 +542,7 @@ private struct EpubWebView: UIViewRepresentable {
     let initialFragment: String
     let hasPrev: Bool
     let hasNext: Bool
+    let convertToSimplified: Bool
     let scrollForwardToken: Int
     let onTap: (Double) -> Void
     let onProgress: (Double) -> Void
@@ -537,6 +567,9 @@ private struct EpubWebView: UIViewRepresentable {
             },
             navStateProvider: {
                 (context.coordinator.parent.hasPrev, context.coordinator.parent.hasNext)
+            },
+            convertProvider: {
+                context.coordinator.parent.convertToSimplified
             }
         )
         config.setURLSchemeHandler(handler, forURLScheme: EpubSchemeHandler.scheme)
@@ -556,8 +589,10 @@ private struct EpubWebView: UIViewRepresentable {
 
     func updateUIView(_ webView: WKWebView, context: Context) {
         context.coordinator.parent = self
-        if context.coordinator.loadedHref != chapterHref {
+        if context.coordinator.loadedHref != chapterHref || context.coordinator.loadedConvertToSimplified != convertToSimplified {
             context.coordinator.loadedHref = chapterHref
+            context.coordinator.loadedConvertToSimplified = convertToSimplified
+            context.coordinator.lastStyle = style
             if let url = EpubSchemeHandler.chapterURL(bookHash: bookHash, href: chapterHref) {
                 webView.load(URLRequest(url: url))
             }
@@ -579,11 +614,13 @@ private struct EpubWebView: UIViewRepresentable {
         var parent: EpubWebView
         var schemeHandler: EpubSchemeHandler?
         var loadedHref: String = ""
+        var loadedConvertToSimplified: Bool
         var lastStyle: EpubStyleConfig?
         var lastScrollToken: Int
 
         init(parent: EpubWebView) {
             self.parent = parent
+            self.loadedConvertToSimplified = parent.convertToSimplified
             self.lastStyle = parent.style
             self.lastScrollToken = parent.scrollForwardToken
         }

@@ -66,19 +66,22 @@ final class EpubSchemeHandler: NSObject, WKURLSchemeHandler {
     private let styleProvider: () -> EpubStyleConfig
     private let initialScrollProvider: () -> (ratio: Double, fragment: String)
     private let navStateProvider: () -> (hasPrev: Bool, hasNext: Bool)
+    private let convertProvider: () -> Bool
 
     init(
         unpackedRoot: URL,
         bookHash: String,
         styleProvider: @escaping () -> EpubStyleConfig,
         initialScrollProvider: @escaping () -> (ratio: Double, fragment: String),
-        navStateProvider: @escaping () -> (hasPrev: Bool, hasNext: Bool)
+        navStateProvider: @escaping () -> (hasPrev: Bool, hasNext: Bool),
+        convertProvider: @escaping () -> Bool = { false }
     ) {
         self.unpackedRoot = unpackedRoot.standardizedFileURL
         self.bookHash = bookHash
         self.styleProvider = styleProvider
         self.initialScrollProvider = initialScrollProvider
         self.navStateProvider = navStateProvider
+        self.convertProvider = convertProvider
         super.init()
     }
 
@@ -138,12 +141,13 @@ final class EpubSchemeHandler: NSObject, WKURLSchemeHandler {
         let responseData: Data
         let finalMime: String
         if ext == "xhtml" || ext == "html" || ext == "htm" {
-            let html = Self.decodeHTML(rawData)
+            let html = EpubHTMLDecoder.decode(rawData)
             let injected = Self.injectReaderAssets(
                 into: html,
                 style: styleProvider(),
                 initial: initialScrollProvider(),
-                navState: navStateProvider()
+                navState: navStateProvider(),
+                convertToSimplified: convertProvider()
             )
             responseData = Data(injected.utf8)
             // 使用 text/html 避免严格 XML 模式下内联桥接 JS 触发解析错误
@@ -183,12 +187,6 @@ final class EpubSchemeHandler: NSObject, WKURLSchemeHandler {
         )!
         task.didReceive(resp)
         task.didFinish()
-    }
-
-    private static func decodeHTML(_ data: Data) -> String {
-        if let s = String(data: data, encoding: .utf8) { return s }
-        if let s = String(data: data, encoding: .utf16) { return s }
-        return String(data: data, encoding: .isoLatin1) ?? ""
     }
 
     private static func mimeType(for ext: String) -> String {
@@ -251,9 +249,20 @@ final class EpubSchemeHandler: NSObject, WKURLSchemeHandler {
         into rawHTML: String,
         style: EpubStyleConfig,
         initial: (ratio: Double, fragment: String),
-        navState: (hasPrev: Bool, hasNext: Bool)
+        navState: (hasPrev: Bool, hasNext: Bool),
+        convertToSimplified: Bool
     ) -> String {
-        let cleaned = sanitizeSourceHTML(rawHTML)
+        let sanitized = sanitizeSourceHTML(rawHTML)
+        let cleaned = convertToSimplified
+            ? ChineseScriptConverter.shared.convertHTML(sanitized)
+            : sanitized
+        let fontFallbackCSS = convertToSimplified
+            ? """
+            body, p, li, dd, dt, blockquote, figcaption, span, div, h1, h2, h3, h4, h5, h6 {
+              font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Songti SC", sans-serif !important;
+            }
+            """
+            : ""
         let csp = """
         <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=3.0, user-scalable=yes">
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src wpa-epub: data:; style-src wpa-epub: 'unsafe-inline'; font-src wpa-epub: data:; script-src 'unsafe-inline'; media-src wpa-epub:; base-uri 'none';">
@@ -359,6 +368,7 @@ final class EpubSchemeHandler: NSObject, WKURLSchemeHandler {
           color: var(--wpa-sec) !important;
           opacity: 0.65 !important;
         }
+        \(fontFallbackCSS)
         </style>
         """
         let nextLabel = navState.hasNext ? "下一章" : "已到末章"

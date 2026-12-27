@@ -14,6 +14,7 @@ struct EpubBookTOCSheet: View {
 
     var body: some View {
         let currentHref = epubStore.loadProgress(bookKey: book.bookKey)?.chapterHref ?? ""
+        let convertToSimplified = epubStore.isTraditionalToSimplifiedEnabled(bookKey: book.bookKey)
         Group {
             if isLoading {
                 NavigationStack {
@@ -44,7 +45,13 @@ struct EpubBookTOCSheet: View {
                     }
                 }
             } else {
-                EpubTOCView(bookTitle: book.bookTitle, toc: toc, currentHref: currentHref, onSelect: onSelect)
+                EpubTOCView(
+                    bookTitle: book.bookTitle,
+                    toc: toc,
+                    currentHref: currentHref,
+                    convertToSimplified: convertToSimplified,
+                    onSelect: onSelect
+                )
             }
         }
         .task {
@@ -72,8 +79,13 @@ struct EpubTOCView: View {
     let bookTitle: String
     let toc: [EpubTOCItem]
     let currentHref: String
+    var convertToSimplified: Bool = false
     let onSelect: (EpubTOCItem) -> Void
     @Environment(\.dismiss) private var dismiss
+
+    private func displayText(_ text: String) -> String {
+        convertToSimplified ? ChineseScriptConverter.shared.convert(text) : text
+    }
 
     var body: some View {
         NavigationStack {
@@ -85,7 +97,7 @@ struct EpubTOCView: View {
                         dismiss()
                     } label: {
                         HStack(spacing: AppTheme.Spacing.xs) {
-                            Text(item.title)
+                            Text(displayText(item.title))
                                 .font(item.level == 0 ? .subheadline.weight(.medium) : .footnote)
                                 .foregroundStyle(isCurrent ? AppTheme.positiveText : AppTheme.primaryText)
                                 .padding(.leading, CGFloat(min(item.level, 4)) * AppTheme.Spacing.md)
@@ -102,7 +114,7 @@ struct EpubTOCView: View {
                     .buttonStyle(.plain)
                 }
             }
-            .navigationTitle(bookTitle)
+            .navigationTitle(displayText(bookTitle))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
