@@ -474,9 +474,11 @@ struct BookshelfView: View {
     }
 
     private func isBookOfflineReady(_ book: Book) -> Bool {
-        book.isEpub
-            ? epubStore.hasLocalEpub(bookKey: book.bookKey)
-            : ((localStore.cachedCountByBook[book.bookKey] ?? 0) > 0)
+        BookshelfGrouper.isFullyOffline(
+            book,
+            localChapterCount: localStore.cachedCountByBook[book.bookKey] ?? 0,
+            hasLocalEpub: epubStore.hasLocalEpub(bookKey: book.bookKey)
+        )
     }
 
     private func toggleSearch() {
@@ -559,6 +561,7 @@ struct BookshelfView: View {
                 guard refreshID == id else { return }
                 books = list
                 localStore.saveBooksSnapshot(list)
+                localStore.refreshCacheCounts(for: list)
                 epubStore.refreshStats(for: list)
                 isOnline = true
                 toastMessage = ""

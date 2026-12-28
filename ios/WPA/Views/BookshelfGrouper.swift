@@ -49,6 +49,18 @@ enum BookshelfGrouper {
         "生活百科"
     ]
 
+    // MARK: - 离线完整度（单点事实）
+
+    static func isFullyOffline(
+        _ book: Book,
+        localChapterCount: Int,
+        hasLocalEpub: Bool
+    ) -> Bool {
+        book.isEpub
+            ? hasLocalEpub
+            : (book.cacheCount > 0 && localChapterCount >= book.cacheCount)
+    }
+
     // MARK: - 默认（保持置顶 + 最近阅读顺序）
 
     static func defaultBooks(_ books: [Book]) -> [Book] {

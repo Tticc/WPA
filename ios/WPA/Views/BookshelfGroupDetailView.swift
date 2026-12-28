@@ -55,9 +55,11 @@ struct BookshelfGroupDetailView: View {
 
                 LazyVGrid(columns: columns, alignment: .leading, spacing: AppTheme.Spacing.md) {
                 ForEach(books) { book in
-                    let isOffline = book.isEpub
-                        ? epubStore.hasLocalEpub(bookKey: book.bookKey)
-                        : ((localStore.cachedCountByBook[book.bookKey] ?? 0) > 0)
+                    let isOffline = BookshelfGrouper.isFullyOffline(
+                        book,
+                        localChapterCount: localStore.cachedCountByBook[book.bookKey] ?? 0,
+                        hasLocalEpub: epubStore.hasLocalEpub(bookKey: book.bookKey)
+                    )
                     Button {
                         onOpen(book)
                     } label: {
