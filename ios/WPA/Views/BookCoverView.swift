@@ -41,22 +41,9 @@ struct BookCoverView: View {
                 }
             }
             .overlay(alignment: .bottomLeading) {
-                if showBadges && book.isEpub {
-                    miniBadge(text: "EPUB")
+                if showBadges {
+                    bottomLeadingBadge
                         .padding(AppTheme.Spacing.xxs + 2)
-                }
-            }
-            .overlay(alignment: .bottomTrailing) {
-                if showBadges && isOfflineReady {
-                    Image(systemName: "checkmark")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(AppTheme.positiveText)
-                        .frame(width: 20, height: 20)
-                        .background(AppTheme.barGlassBackground)
-                        .clipShape(Circle())
-                        .overlay(Circle().stroke(AppTheme.softPillBorder, lineWidth: 1))
-                        .padding(AppTheme.Spacing.xxs + 2)
-                        .accessibilityLabel("本机已离线")
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
@@ -101,17 +88,9 @@ struct BookCoverView: View {
                 Spacer(minLength: 0)
 
                 if !book.author.isEmpty {
-                    Text(book.author)
-                        .font(.caption2)
-                        .foregroundStyle(palette.ink.opacity(0.72))
-                        .lineLimit(1)
-                        .padding(.trailing, (showBadges && isOfflineReady) ? AppTheme.Spacing.xl : 0)
+                    coverFooterLabel(book.author, opacity: 0.72)
                 } else if !book.siteName.isEmpty {
-                    Text(book.siteName)
-                        .font(.caption2)
-                        .foregroundStyle(palette.ink.opacity(0.66))
-                        .lineLimit(1)
-                        .padding(.trailing, (showBadges && isOfflineReady) ? AppTheme.Spacing.xl : 0)
+                    coverFooterLabel(book.siteName, opacity: 0.66)
                 }
             }
             .padding(.leading, AppTheme.Spacing.sm)
@@ -120,14 +99,51 @@ struct BookCoverView: View {
         }
     }
 
-    private func miniBadge(text: String) -> some View {
-        Text(text)
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(AppTheme.badgeText)
-            .padding(.horizontal, AppTheme.Spacing.xxs + 1)
-            .padding(.vertical, 1)
+    @ViewBuilder
+    private var bottomLeadingBadge: some View {
+        if book.isEpub || isOfflineReady {
+            HStack(spacing: AppTheme.Spacing.xxs) {
+                if isOfflineReady {
+                    Image(systemName: "checkmark.icloud.fill")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(AppTheme.positiveText)
+                }
+                if book.isEpub {
+                    Text("EPUB")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(AppTheme.badgeText)
+                }
+            }
+            .padding(.horizontal, AppTheme.Spacing.xxs + 2)
+            .padding(.vertical, 3)
             .background(AppTheme.barGlassBackground)
-            .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.xs, style: .continuous))
+            .clipShape(Capsule())
+            .shadow(color: Color.black.opacity(0.08), radius: 2, x: 0, y: 1)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(bottomLeadingAccessibilityLabel)
+        }
+    }
+
+    private var bottomLeadingAccessibilityLabel: String {
+        switch (book.isEpub, isOfflineReady) {
+        case (true, true): return "EPUB，本机已离线"
+        case (true, false): return "EPUB"
+        case (false, true): return "本机已离线"
+        case (false, false): return ""
+        }
+    }
+
+    private func coverFooterLabel(_ text: String, opacity: Double) -> some View {
+        let hasBottomLeadingBadge = showBadges && (isOfflineReady || book.isEpub)
+        let leadingClearance: CGFloat = !hasBottomLeadingBadge
+            ? 0
+            : (book.isEpub ? AppTheme.Spacing.xxxl : AppTheme.Spacing.xl + AppTheme.Spacing.xs)
+        return Text(text)
+            .font(.caption2)
+            .foregroundStyle(palette.ink.opacity(opacity))
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: hasBottomLeadingBadge ? .trailing : .leading)
+            .padding(.leading, leadingClearance)
     }
 }
 
