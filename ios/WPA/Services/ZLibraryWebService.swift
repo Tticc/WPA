@@ -192,7 +192,7 @@ final class ZLibraryWebService: NSObject, ObservableObject, WKNavigationDelegate
             downloadPhaseByBookId[item.id] = .failed(ZLibraryServiceError.busy.rawValue)
             return
         }
-        let makeOp: () -> Operation = {
+        let makeOp: () -> Operation = { [weak self] in
             let op = Operation(agent: false, item: item, server: serverBaseURL)
             op.onImport = { [weak self] result in
                 switch result {
@@ -588,9 +588,22 @@ final class ZLibraryWebService: NSObject, ObservableObject, WKNavigationDelegate
         startUpload(op, item: item, file: file)
     }
 
+    private func makeUploadProgressHandler(for op: Operation, itemId: String) -> @Sendable (Double) -> Void {
+        { [weak self, weak op] fraction in
+            let clamped = min(max(fraction, 0), 1)
+            Task { @MainActor in
+                guard let self, let op, self.active === op, op.uploading else { return }
+                self.downloadPhaseByBookId[itemId] = .uploading(progress: clamped)
+            }
+        }
+    }
+
     private func startUpload(_ op: Operation, item: ZLibraryBookItem, file: URL) {
         if !op.agent { downloadPhaseByBookId[item.id] = .uploading(progress: 0) }
         let itemId = item.id
+        let onProgress: (@Sendable (Double) -> Void)? = op.agent
+            ? nil
+            : makeUploadProgressHandler(for: op, itemId: itemId)
         op.worker = Task { [self] in
             guard active === op else { return }
             do {
@@ -604,13 +617,6 @@ final class ZLibraryWebService: NSObject, ObservableObject, WKNavigationDelegate
             op.uploading = true
             op.deadline?.cancel()
             do {
-                let onProgress: (@Sendable (Double) -> Void)? = op.agent ? nil : { [weak self, weak op] fraction in
-                    let clamped = min(max(fraction, 0), 1)
-                    Task { @MainActor in
-                        guard let self, let op, self.active === op, op.uploading else { return }
-                        self.downloadPhaseByBookId[itemId] = .uploading(progress: clamped)
-                    }
-                }
                 let response = try await APIClient.shared.uploadEbook(
                     baseURL: op.server, fileURL: file, filename: op.filename,
                     bookTitle: item.title, bookId: item.bookId, author: item.author,

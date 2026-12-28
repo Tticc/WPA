@@ -290,9 +290,9 @@ struct ZLibrarySearchSectionView: View {
                 }
             case .downloading(let progress):
                 Text("下载 \(Int(progress * 100))%")
+                    .monospacedDigit()
                     .font(.caption.weight(.medium))
                     .foregroundStyle(AppTheme.positiveText)
-                    .monospacedDigit()
             case .uploading(let progress):
                 if progress >= 0.995 {
                     HStack(spacing: 6) {
@@ -303,9 +303,9 @@ struct ZLibrarySearchSectionView: View {
                     }
                 } else {
                     Text("上传 \(Int(progress * 100))%")
+                        .monospacedDigit()
                         .font(.caption.weight(.medium))
                         .foregroundStyle(AppTheme.positiveText)
-                        .monospacedDigit()
                 }
             case .done:
                 Text("已入库")
