@@ -173,6 +173,9 @@ struct ZLibrarySearchSectionView: View {
             if case .downloading(let progress) = phase {
                 ProgressView(value: progress)
                     .tint(AppTheme.toggleTint)
+            } else if case .uploading(let progress) = phase {
+                ProgressView(value: progress)
+                    .tint(AppTheme.toggleTint)
             } else if case .failed(let message) = phase {
                 Text(message)
                     .font(.caption2)
@@ -289,22 +292,31 @@ struct ZLibrarySearchSectionView: View {
                 Text("下载 \(Int(progress * 100))%")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(AppTheme.positiveText)
-            case .uploading:
-                HStack(spacing: 6) {
-                    ProgressView().scaleEffect(0.8)
-                    Text("上传入库中…")
-                        .font(.caption)
+                    .monospacedDigit()
+            case .uploading(let progress):
+                if progress >= 0.995 {
+                    HStack(spacing: 6) {
+                        ProgressView().scaleEffect(0.8)
+                        Text("入库中…")
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.positiveText)
+                    }
+                } else {
+                    Text("上传 \(Int(progress * 100))%")
+                        .font(.caption.weight(.medium))
                         .foregroundStyle(AppTheme.positiveText)
+                        .monospacedDigit()
                 }
             case .done:
                 Text("已入库")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(AppTheme.positiveText)
             case .failed:
+                let canRetryUpload = zlibService.hasPendingUpload(for: item.id)
                 Button {
                     onDownload(item)
                 } label: {
-                    Text("重试")
+                    Text(canRetryUpload ? "重试上传" : "重试")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(AppTheme.primaryText)
                         .padding(.horizontal, 10)

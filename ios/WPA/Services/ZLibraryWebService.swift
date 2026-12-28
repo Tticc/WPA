@@ -34,19 +34,32 @@ final class ZLibraryWebService: NSObject, ObservableObject, WKNavigationDelegate
     @Published var downloadPhaseByBookId: [String: ZLibraryDownloadPhase] = [:]
     @Published private(set) var agentImportID: UUID?
 
+    private struct PendingUpload {
+        let fileURL: URL
+        let filename: String
+    }
+
     let webView: WKWebView
     @Published private var active: Operation?
+    @Published private var pendingUploads: [String: PendingUpload] = [:]
     @Published private(set) var isCleaningDownloads = false
     var isDownloadingAny: Bool { active?.item != nil }
     var downloadFilesBusy: Bool { isDownloadingAny || isCleaningDownloads }
+
+    func hasPendingUpload(for bookId: String) -> Bool {
+        guard let pending = pendingUploads[bookId] else { return false }
+        return FileManager.default.fileExists(atPath: pending.fileURL.path)
+    }
 
     func cleanDownloadResidue() async throws -> ZLibraryDownloadFiles.CleanupResult {
         guard !downloadFilesBusy else { throw ZLibraryServiceError.busy }
         isCleaningDownloads = true
         defer { isCleaningDownloads = false }
-        return try await Task.detached(priority: .utility) {
+        let result = try await Task.detached(priority: .utility) {
             try ZLibraryDownloadFiles.clean()
         }.value
+        pendingUploads = pendingUploads.filter { FileManager.default.fileExists(atPath: $0.value.fileURL.path) }
+        return result
     }
 
     /// Identity, not book ID, distinguishes retries. Only the active operation may
@@ -179,20 +192,38 @@ final class ZLibraryWebService: NSObject, ObservableObject, WKNavigationDelegate
             downloadPhaseByBookId[item.id] = .failed(ZLibraryServiceError.busy.rawValue)
             return
         }
+        let makeOp: () -> Operation = {
+            let op = Operation(agent: false, item: item, server: serverBaseURL)
+            op.onImport = { [weak self] result in
+                switch result {
+                case .success(let response):
+                    self?.downloadPhaseByBookId[item.id] = .done
+                    Task { await onImported(response) }
+                case .failure(let error):
+                    self?.downloadPhaseByBookId[item.id] = .failed(error.localizedDescription)
+                }
+            }
+            return op
+        }
+        if let pending = pendingUploads[item.id] {
+            if FileManager.default.fileExists(atPath: pending.fileURL.path) {
+                let op = makeOp()
+                op.tempURL = pending.fileURL
+                op.filename = pending.filename
+                active = op
+                closeVerification()
+                webView.stopLoading()
+                DebugLogStore.log("ZLIB", "复用本地临时文件直接重试上传 bookId=\(item.id)")
+                startUpload(op, item: item, file: pending.fileURL)
+                return
+            }
+            pendingUploads.removeValue(forKey: item.id)
+        }
         guard let url = resolveURL(item.detailURL, baseURL: zLibraryBaseURL) else {
             downloadPhaseByBookId[item.id] = .failed(ZLibraryServiceError.invalidURL.rawValue)
             return
         }
-        let op = Operation(agent: false, item: item, server: serverBaseURL)
-        op.onImport = { [weak self] result in
-            switch result {
-            case .success(let response):
-                self?.downloadPhaseByBookId[item.id] = .done
-                Task { await onImported(response) }
-            case .failure(let error):
-                self?.downloadPhaseByBookId[item.id] = .failed(error.localizedDescription)
-            }
-        }
+        let op = makeOp()
         downloadPhaseByBookId[item.id] = .fetchingDetail
         start(op, url: url)
     }
@@ -554,7 +585,12 @@ final class ZLibraryWebService: NSObject, ObservableObject, WKNavigationDelegate
         op.observation?.invalidate()
         op.download = nil
         guard let file = op.tempURL else { cancel(op, error: ZLibraryServiceError.download); return }
-        if !op.agent { downloadPhaseByBookId[item.id] = .uploading }
+        startUpload(op, item: item, file: file)
+    }
+
+    private func startUpload(_ op: Operation, item: ZLibraryBookItem, file: URL) {
+        if !op.agent { downloadPhaseByBookId[item.id] = .uploading(progress: 0) }
+        let itemId = item.id
         op.worker = Task { [self] in
             guard active === op else { return }
             do {
@@ -568,22 +604,39 @@ final class ZLibraryWebService: NSObject, ObservableObject, WKNavigationDelegate
             op.uploading = true
             op.deadline?.cancel()
             do {
+                let onProgress: (@Sendable (Double) -> Void)? = op.agent ? nil : { [weak self, weak op] fraction in
+                    let clamped = min(max(fraction, 0), 1)
+                    Task { @MainActor in
+                        guard let self, let op, self.active === op, op.uploading else { return }
+                        self.downloadPhaseByBookId[itemId] = .uploading(progress: clamped)
+                    }
+                }
                 let response = try await APIClient.shared.uploadEbook(
                     baseURL: op.server, fileURL: file, filename: op.filename,
                     bookTitle: item.title, bookId: item.bookId, author: item.author,
-                    siteName: "Z-Library", catalogURL: item.detailURL, year: item.year
+                    siteName: "Z-Library", catalogURL: item.detailURL, year: item.year,
+                    onProgress: onProgress
                 )
                 guard response.ok else { throw ZLibraryServiceError.upload }
                 if response.bookFormat.lowercased() == "epub", !response.bookKey.isEmpty {
                     // 原版 EPUB 上传成功后顺手保存在本机，打开即离线可读
                     try? EpubLocalStore.shared.saveImportedEpub(bookKey: response.bookKey, from: file)
                 }
+                if !op.agent { pendingUploads.removeValue(forKey: itemId) }
                 release(op)
                 if op.agent { agentImportID = UUID() }
                 op.onImport?(.success(response))
                 op.onImport = nil
             } catch {
                 op.uploading = false
+                if !op.agent, FileManager.default.fileExists(atPath: file.path) {
+                    if let old = pendingUploads.removeValue(forKey: itemId), old.fileURL != file {
+                        try? FileManager.default.removeItem(at: old.fileURL)
+                    }
+                    pendingUploads[itemId] = PendingUpload(fileURL: file, filename: op.filename)
+                    // Detach from op so release() preserves the downloaded file for upload retry.
+                    op.tempURL = nil
+                }
                 cancel(op, error: op.agent ? ZLibraryServiceError.upload : error)
             }
         }

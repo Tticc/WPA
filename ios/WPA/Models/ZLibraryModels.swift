@@ -54,7 +54,7 @@ enum ZLibraryDownloadPhase: Equatable {
     case idle
     case fetchingDetail
     case downloading(progress: Double)
-    case uploading
+    case uploading(progress: Double)
     case done
     case failed(String)
 

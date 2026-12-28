@@ -18,6 +18,48 @@ enum APIError: LocalizedError {
     }
 }
 
+private final class UploadProgressDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private let onProgress: @Sendable (Double) -> Void
+    private var lastReportedFraction: Double = -1
+    private var lastReportedTime: TimeInterval = 0
+
+    init(onProgress: @escaping @Sendable (Double) -> Void) {
+        self.onProgress = onProgress
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        didSendBodyData bytesSent: Int64,
+        totalBytesSent: Int64,
+        totalBytesExpectedToSend: Int64
+    ) {
+        guard totalBytesExpectedToSend > 0 else { return }
+        let fraction = min(max(Double(totalBytesSent) / Double(totalBytesExpectedToSend), 0), 1)
+        let now = Date().timeIntervalSinceReferenceDate
+        let shouldReport: Bool = {
+            lock.lock()
+            defer { lock.unlock() }
+            if fraction >= 1.0 && lastReportedFraction < 1.0 {
+                lastReportedFraction = 1.0
+                lastReportedTime = now
+                return true
+            }
+            if fraction != lastReportedFraction,
+               lastReportedFraction < 0 || (fraction - lastReportedFraction >= 0.01) || (now - lastReportedTime >= 0.1) {
+                lastReportedFraction = fraction
+                lastReportedTime = now
+                return true
+            }
+            return false
+        }()
+        if shouldReport {
+            onProgress(fraction)
+        }
+    }
+}
+
 final class APIClient {
     static let shared = APIClient()
 
@@ -309,7 +351,8 @@ final class APIClient {
         author: String,
         siteName: String = "Z-Library",
         catalogURL: String = "",
-        year: String = ""
+        year: String = "",
+        onProgress: (@Sendable (Double) -> Void)? = nil
     ) async throws -> EbookImportResponse {
         var items = [
             URLQueryItem(name: "filename", value: filename),
@@ -329,11 +372,23 @@ final class APIClient {
         req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
 
+        let fileBytes = (try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.size] as? NSNumber)?.int64Value ?? 0
+        let progressDelegate = onProgress.map { UploadProgressDelegate(onProgress: $0) }
         let start = Date()
-        let (data, resp) = try await transferSession.upload(for: req, fromFile: fileURL)
+        let (data, resp) = try await transferSession.upload(for: req, fromFile: fileURL, delegate: progressDelegate)
+        let _ = progressDelegate
         let ms = Int(Date().timeIntervalSince(start) * 1000)
         if let http = resp as? HTTPURLResponse {
-            DebugLogStore.log("HTTP", "\(http.statusCode) POST /api/import/ebook \(ms)ms \(data.count)B")
+            let speedText: String
+            if fileBytes > 0 && ms > 0 {
+                let kbps = (Double(fileBytes) / 1024.0) / (Double(ms) / 1000.0)
+                speedText = String(format: " up=%lldB %.1fKB/s", fileBytes, kbps)
+            } else if fileBytes > 0 {
+                speedText = " up=\(fileBytes)B"
+            } else {
+                speedText = ""
+            }
+            DebugLogStore.log("HTTP", "\(http.statusCode) POST /api/import/ebook \(ms)ms\(speedText) resp=\(data.count)B")
             if !(200...299).contains(http.statusCode) {
                 let errMsg = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String ?? ""
                 throw APIError.badStatus(http.statusCode, errMsg.isEmpty ? "导入电子书失败 (\(http.statusCode))" : errMsg)
