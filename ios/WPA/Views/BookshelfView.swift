@@ -75,17 +75,7 @@ struct BookshelfView: View {
 
     var body: some View {
         NavigationStack {
-            Group {
-                if trimmedSearchQuery.isEmpty {
-                    bookshelfBrowseScrollView
-                } else {
-                    searchResultsListView
-                }
-            }
-            .background { SeaSaltBackgroundView() }
-            .navigationTitle("书架")
-            .scrollDismissesKeyboard(.interactively)
-            .safeAreaInset(edge: .top, spacing: 0) {
+            VStack(spacing: 0) {
                 if isSearchExpanded {
                     BookshelfSearchBar(
                         searchText: $searchText,
@@ -98,7 +88,20 @@ struct BookshelfView: View {
                         onCancel: { collapseSearch() }
                     )
                 }
+
+                // Keep BookshelfSearchBar outside the ScrollView/List conditional so
+                // typing the first character never recreates the focused TextField.
+                Group {
+                    if trimmedSearchQuery.isEmpty {
+                        bookshelfBrowseScrollView
+                    } else {
+                        searchResultsListView
+                    }
+                }
+                .scrollDismissesKeyboard(.interactively)
             }
+            .background { SeaSaltBackgroundView() }
+            .navigationTitle("书架")
             .refreshable {
                 await refreshBooks()
             }
