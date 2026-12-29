@@ -8,6 +8,7 @@ struct AgentMessageBubble: View {
     var isStreaming: Bool = false
     var allowAutoCollapseReasoning: Bool = true
     var canRetry: Bool = false
+    var continuePartial = false
     var onRetry: (() -> Void)? = nil
     var onEdit: (() -> Void)? = nil
 
@@ -225,11 +226,11 @@ struct AgentMessageBubble: View {
                         onRetry()
                     } label: {
                         Label(
-                            message.isIncomplete ? "继续生成" : "重试",
-                            systemImage: message.isIncomplete ? "play.fill" : "arrow.clockwise"
+                            continuePartial ? "继续生成" : "重试",
+                            systemImage: continuePartial ? "play.fill" : "arrow.clockwise"
                         )
                             .font(.caption2.weight(.medium))
-                            .foregroundStyle(message.isIncomplete ? AppTheme.positiveText : AppTheme.secondaryText)
+                            .foregroundStyle(continuePartial ? AppTheme.positiveText : AppTheme.secondaryText)
                     }
                     .buttonStyle(.plain)
                 }

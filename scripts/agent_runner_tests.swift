@@ -300,14 +300,94 @@ struct AgentLLMClient {
     let runner = AgentRunner(), store = AgentSessionStore(), config = AgentConfigStore()
     _ = runner.sendMessage("tools", sessionStore: store, configStore: config)
     try await waitUntil { runner.pendingApproval?.id == "1" }
-    runner.stop()
+    _ = runner.sendMessage("later", sessionStore: store, configStore: config)
+    runner.resolveApproval(.allowOnce)
+    try await waitUntil { runner.pendingApproval?.id == "2" }
+    runner.stop(sessionStore: store)
     try await waitUntil { !runner.isRunning }
     precondition(store.currentSession.messages.compactMap(\.toolCallId) == ["1", "2"],
                  "Stopping during approval must close both tool calls")
-    print("PASS stop during tool approval")
+    var window = AgentToolCallWindow()
+    window.restoreSuccessfulCalls(from: store.currentSession.messages)
+    window.beginBatch()
+    precondition(window.isDuplicate("test", arguments: .parse(jsonString: #"{"id":1}"#)))
+    precondition(!window.isDuplicate("test", arguments: .parse(jsonString: #"{"id":2}"#)))
+    let saved = try JSONEncoder().encode(store.currentSession)
+    store.currentSession = AgentSession()
+    runner.bindSession(store.currentSession.id)
+    precondition(!store.currentSession.canResume)
+    let fresh = AgentRunner()
+    store.currentSession = try JSONDecoder().decode(AgentSession.self, from: saved)
+    precondition(store.currentSession.canResume && store.currentSession.queuedMessages.count == 1)
+    store.currentSession.queuedMessages[0].content = "updated"
+    fresh.continueLastTurn(sessionStore: store, configStore: config)
+    precondition(store.currentSession.queuedMessages.count == 1)
+    try await waitUntil { !fresh.isRunning }
+    precondition(store.currentSession.messages.map(\.content) == ["tools", "", "ok", "已取消", "done", "updated", "done"])
+    precondition(!store.currentSession.canResume && store.currentSession.queuedMessages.isEmpty)
+    store.currentSession = try JSONDecoder().decode(AgentSession.self, from: saved)
+    fresh.retryLastTurn(sessionStore: store, configStore: config)
+    try await waitUntil { fresh.pendingApproval?.id == "1" }
+    precondition(!store.currentSession.canResume && store.currentSession.messages.count == 1)
+    fresh.stop(sessionStore: store)
+    try await waitUntil { !fresh.isRunning }
+    print("PASS stop during tool approval, resume after reload and separate retry")
 }
 
 try await checkStop()
+
+@MainActor func checkResume() async throws {
+    let runner = AgentRunner(), store = AgentSessionStore(), config = AgentConfigStore()
+    func send(_ text: String) {
+        precondition(runner.sendMessage(text, sessionStore: store, configStore: config))
+    }
+    func stopStream() async throws {
+        send("stream")
+        try await waitUntil { runner.streamingContent == "partial" }
+        send("B")
+        runner.stop(sessionStore: store)
+        try await waitUntil { !runner.isRunning }
+        precondition(store.currentSession.canResume)
+    }
+    store.currentSession.queuedMessages = [AgentQueuedMessage(content: "manual")]
+    try await stopStream()
+    let original = store.currentSession
+    runner.bindSession(AgentSession().id)
+    store.currentSession = original
+    runner.continueLastTurn(sessionStore: store, configStore: config)
+    send("C")
+    try await waitUntil { !runner.isRunning }
+    precondition(store.currentSession.messages.map(\.content) == ["stream", "partialdone", "B\n\nC", "done"])
+    precondition(store.currentSession.queuedMessages.map(\.content) == ["manual"])
+    try await stopStream()
+    send("new")
+    try await waitUntil { !runner.isRunning }
+    precondition(store.currentSession.messages.suffix(2).map(\.content) == ["new", "done"])
+    precondition(!store.currentSession.canResume && store.currentSession.queuedMessages.count == 2)
+
+    store.currentSession = AgentSession()
+    send("delayed")
+    try await waitUntil { AgentLLMClient.suspended != nil }
+    send("waiting")
+    runner.stop(sessionStore: store)
+    send("direct")
+    AgentLLMClient.suspended?.resume()
+    AgentLLMClient.suspended = nil
+    try await waitUntil { !runner.isRunning }
+    precondition(store.currentSession.messages.map(\.content) == ["delayed", "old", "direct", "done"])
+    precondition(store.currentSession.queuedMessages.map(\.content) == ["waiting"])
+    store.currentSession = AgentSession()
+    send("first")
+    runner.stop(sessionStore: store)
+    try await waitUntil { !runner.isRunning }
+    precondition(store.currentSession.canResume)
+    runner.continueLastTurn(sessionStore: store, configStore: config)
+    try await waitUntil { !runner.isRunning }
+    precondition(store.currentSession.messages.map(\.content) == ["first", "done"])
+    print("PASS resume partial and pre-output turns, queue ordering and direct send during stop")
+}
+
+try await checkResume()
 
 @MainActor func checkLoopLimits() async throws {
     precondition(AgentConfig().maxLoopTurns == 8)
@@ -437,7 +517,7 @@ try await checkFetch()
     send("delayed")
     try await waitUntil { AgentLLMClient.suspended != nil }
     send("leave in A")
-    runner.stop()
+    runner.stop(sessionStore: store)
     store.currentSession = AgentSession()
     // No yield between the session change and the first send.
     send("tools")
@@ -467,7 +547,7 @@ try await checkFetch()
     AgentLLMClient.suspended?.resume()
     AgentLLMClient.suspended = nil
     await Task.yield()
-    runner.stop()
+    runner.stop(sessionStore: store)
     try await waitUntil { !runner.isRunning }
     precondition(store.currentSession.messages.count == original.messages.count + 2)
     precondition(store.currentSession.messages.last?.content == "partial")
@@ -489,7 +569,7 @@ try await checkImmediateSwitch()
     func idle() async throws { try await waitUntil { !runner.isRunning } }
 
     let legacy = try JSONDecoder().decode(AgentSession.self, from: Data("{}".utf8))
-    precondition(legacy.queuedMessages.isEmpty)
+    precondition(legacy.queuedMessages.isEmpty && !legacy.canResume)
     send("tools")
     try await waitUntil { runner.pendingApproval?.id == "1" }
     let stats = store.currentSession.tokenStats
@@ -534,7 +614,7 @@ try await checkImmediateSwitch()
     try await waitUntil { runner.pendingApproval != nil }
     send("keep")
     insert(queue)
-    runner.stop()
+    runner.stop(sessionStore: store)
     try await idle()
     precondition(queue.map(\.content) == ["keep"])
     let saved = try JSONEncoder().encode(store.currentSession)
@@ -557,7 +637,7 @@ try await checkImmediateSwitch()
     precondition(queue.map(\.content) == ["later"] && !runner.bannerError.isEmpty)
     send("stream")
     try await waitUntil { runner.streamingContent == "partial" }
-    runner.stop()
+    runner.stop(sessionStore: store)
     store.currentSession = AgentSession()
     try await idle()
     precondition(history.isEmpty && queue.isEmpty)

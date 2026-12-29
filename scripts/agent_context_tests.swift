@@ -46,7 +46,7 @@
     store.currentSession.messages[0].content = "暂停摘要" + long
     runner.compress(sessionStore: store, configStore: config)
     try await Task.sleep(for: .milliseconds(20))
-    runner.stop()
+    runner.stop(sessionStore: store)
     try await waitUntil { !runner.isRunning }
     precondition(store.currentSession.contextStart == 0 && !runner.isCompacting)
 

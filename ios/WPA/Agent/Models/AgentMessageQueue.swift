@@ -10,7 +10,7 @@ struct AgentQueuedMessage: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
-/// 只保存本次运行的发送意图。重启、换会话或手动停止后，草稿仍在，但不会自行发出。
+/// 只调度本次运行。手动停止的队列由会话保存，显式继续时才恢复调度。
 struct AgentDelivery: Sendable {
     var automatic: Set<String> = []
     var inserting: Set<String> = []
@@ -23,6 +23,11 @@ struct AgentDelivery: Sendable {
 }
 
 extension AgentSession {
+    var canResume: Bool {
+        guard stoppedAutomaticIDs != nil, let last = messages.last else { return false }
+        return last.role == .user || last.role == .tool || (last.role == .assistant && last.isIncomplete)
+    }
+
     func queuedText(ids: Set<String>) -> String {
         queuedMessages.filter { ids.contains($0.id) }.map(\.content).joined(separator: "\n\n")
     }
@@ -41,6 +46,7 @@ extension AgentSession {
             compactedThroughID = nil
             compactionCount = 0
         }
+        stoppedAutomaticIDs = nil
         queuedMessages.removeAll { ids.contains($0.id) }
         messages.append(AgentMessage(role: .user, content: text))
         return true

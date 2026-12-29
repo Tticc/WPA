@@ -31,6 +31,9 @@ final class AgentRunner: ObservableObject {
     private var hookPipeline = AgentHookPipeline()
 
     private var activeTask: Task<Void, Never>?
+    private var stoppedIDs: Set<String>?
+    private var runningTurn = false
+    var isStopping: Bool { stoppedIDs != nil }
     var titleTasks: [String: Task<Void, Never>] = [:]
     var titleAttemptedSessionIDs: Set<String> = []
     private var boundSessionID: String?
@@ -93,6 +96,8 @@ final class AgentRunner: ObservableObject {
         activeRunID = nil
         isCompacting = false
         activeTask = nil
+        stoppedIDs = nil
+        runningTurn = false
         resolveApproval(.deny)
         continuingMessageId = nil
         streamingContent = ""
@@ -124,7 +129,12 @@ final class AgentRunner: ObservableObject {
             guard id == nil else { return false }
             let item = AgentQueuedMessage(content: text)
             sessionStore.currentSession.queuedMessages.append(item)
-            delivery.automatic.insert(item.id)
+            if isStopping {
+                // 等正在取消的工具写完配对结果，只提交停止后新发的消息。
+                delivery.inserting.insert(item.id)
+            } else {
+                delivery.automatic.insert(item.id)
+            }
             sessionStore.saveCurrentSession()
         } else {
             guard validate(configStore) else { return false }
@@ -154,6 +164,7 @@ final class AgentRunner: ObservableObject {
         guard !isRunning, validate(configStore),
               let index = sessionStore.currentSession.messages.lastIndex(where: { $0.role == .user }) else { return }
         sessionStore.currentSession.messages.removeSubrange((index + 1)...)
+        sessionStore.currentSession.stoppedAutomaticIDs = nil
         baseline = nil
         sessionStore.saveCurrentSession()
         start(sessionStore, configStore)
@@ -163,12 +174,17 @@ final class AgentRunner: ObservableObject {
         bindSession(sessionStore.currentSession.id)
         guard !isRunning, validate(configStore) else { return }
         let messages = sessionStore.currentSession.messages
-        guard let last = messages.last, last.role == .assistant, last.isIncomplete else {
-            retryLastTurn(sessionStore: sessionStore, configStore: configStore)
+        guard let last = messages.last else { return }
+        let partial = last.role == .assistant && last.isIncomplete
+        if sessionStore.currentSession.canResume, let ids = sessionStore.currentSession.stoppedAutomaticIDs {
+            delivery.automatic = ids.intersection(sessionStore.currentSession.queuedMessages.map(\.id))
+            sessionStore.currentSession.stoppedAutomaticIDs = nil
+            sessionStore.saveCurrentSession()
+        } else if !partial {
             return
         }
-        continuingMessageId = last.id
-        start(sessionStore, configStore, continuingIndex: messages.count - 1)
+        continuingMessageId = partial ? last.id : nil
+        start(sessionStore, configStore, continuingIndex: partial ? messages.count - 1 : nil, resuming: true)
     }
 
     func compress(sessionStore: AgentSessionStore, configStore: AgentConfigStore, retry: Bool = false) {
@@ -185,7 +201,7 @@ final class AgentRunner: ObservableObject {
         _ sessionStore: AgentSessionStore, _ configStore: AgentConfigStore,
         prompt: String? = nil, replacing id: String? = nil,
         consuming ids: Set<String> = [], continuingIndex: Int? = nil,
-        compression: CompressionAction? = nil
+        compression: CompressionAction? = nil, resuming: Bool = false
     ) {
         syncTools(with: configStore)
         if compression != .only { clearError() }
@@ -194,6 +210,7 @@ final class AgentRunner: ObservableObject {
         isCompacting = compression != nil
         let runID = UUID()
         activeRunID = runID
+        runningTurn = compression != .only && prompt == nil
         let sessionId = sessionStore.currentSession.id
         delivery.inserting = ids
         activeTask = Task { [weak self] in
@@ -240,6 +257,8 @@ final class AgentRunner: ObservableObject {
                       !Task.isCancelled || (ids.isEmpty && id == nil),
                       sessionStore.currentSession.submit(processed, replacing: id, consuming: ids) else { return }
                 if id != nil { self.baseline = nil }
+                self.runningTurn = true
+                if let stoppedIDs = self.stoppedIDs { sessionStore.currentSession.stoppedAutomaticIDs = stoppedIDs }
                 self.delivery.automatic.subtract(ids)
                 if !ids.isEmpty { self.delivery.inserting = [] }
                 sessionStore.deriveTitleIfNeeded(from: processed)
@@ -247,14 +266,21 @@ final class AgentRunner: ObservableObject {
             }
             guard sessionStore.currentSession.id == sessionId else { return }
             completed = await self.runLoop(runID: runID, sessionStore: sessionStore, configStore: configStore,
-                                           continuingIndex: continuingIndex, compressedRetry: compression == .retry)
+                                           continuingIndex: continuingIndex, compressedRetry: compression == .retry,
+                                           resuming: resuming)
             if completed && !Task.isCancelled && self.activeRunID == runID && sessionStore.currentSession.id == sessionId {
                 self.scheduleTitleGenerationIfNeeded(sessionStore: sessionStore, configStore: configStore)
             }
         }
     }
 
-    func stop() {
+    func stop(sessionStore: AgentSessionStore) {
+        guard isRunning, !isStopping, boundSessionID == sessionStore.currentSession.id else { return }
+        stoppedIDs = delivery.automatic
+        if runningTurn {
+            sessionStore.currentSession.stoppedAutomaticIDs = stoppedIDs
+            sessionStore.saveCurrentSession()
+        }
         delivery.inserting = []
         delivery.automatic = []
         resolveApproval(.deny)
@@ -281,7 +307,7 @@ final class AgentRunner: ObservableObject {
         runID: UUID,
         sessionStore: AgentSessionStore,
         configStore: AgentConfigStore,
-        continuingIndex: Int? = nil, compressedRetry: Bool
+        continuingIndex: Int? = nil, compressedRetry: Bool, resuming: Bool
     ) async -> Bool {
         let sessionId = sessionStore.currentSession.id
         let config = configStore.config
@@ -293,6 +319,8 @@ final class AgentRunner: ObservableObject {
         var completed = false
         var activeContinueIdx = continuingIndex
         var callWindow = AgentToolCallWindow()
+        if resuming { callWindow.restoreSuccessfulCalls(from: sessionStore.currentSession.messages) }
+        let resumedAfterFetch = resuming && callWindow.contains(AgentWebFetchTool.toolName)
         // 仅在本次生成中将网页原文交给无工具权限的回答请求。
         var fetchedPages: [String: String] = [:]
 
@@ -315,7 +343,8 @@ final class AgentRunner: ObservableObject {
             streamingModelName = config.trimmedModel
 
             let finishing = callWindow.allRepeated || turnsExecuted == maxTurns
-            let snapshot = fetchedPages.isEmpty && !finishing ? toolRegistry.makeSnapshot()
+            let page = !fetchedPages.isEmpty || resumedAfterFetch
+            let snapshot = !page && !finishing ? toolRegistry.makeSnapshot()
                 : AgentToolRegistrySnapshot(definitions: [], toolsByName: [:])
 
             let sourceMessages = requestHistory(sessionStore.currentSession.messages, continuingIndex: activeContinueIdx)
@@ -326,7 +355,6 @@ final class AgentRunner: ObservableObject {
                 copy.content = content
                 return copy
             }
-            let page = !fetchedPages.isEmpty
             if !compressionFailed && !compressedRetry {
                 do {
                     try await compactContext(store: sessionStore, config: config, key: apiKey,
@@ -350,8 +378,11 @@ final class AgentRunner: ObservableObject {
             let current = sessionStore.currentSession
             guard current.contextStart >= start else { break }
             let requestMessages = Array(input.dropFirst(current.contextStart - start))
-            let systemPrompt = contextPrompt(current, snapshot: snapshot, summary: current.activeSummary,
+            var systemPrompt = contextPrompt(current, snapshot: snapshot, summary: current.activeSummary,
                                              page: page, finishing: finishing)
+            if resumedAfterFetch {
+                systemPrompt += "\n网页正文已失效。仅依据已有信息回答，缺少正文时提示用户重新提问并审批读取。"
+            }
             let budget = AgentContextCompactor(config: config, snapshot: snapshot)
             if usage(requestMessages, prompt: systemPrompt, budget: budget, session: current) > AgentContextCompactor.inputLimit {
                 contextOverflow = true
@@ -575,44 +606,6 @@ final class AgentRunner: ObservableObject {
         guard backgroundTaskId != .invalid else { return }
         UIApplication.shared.endBackgroundTask(backgroundTaskId)
         backgroundTaskId = .invalid
-    }
-
-    private func persistPartialStreamIfAny(
-        sessionStore: AgentSessionStore,
-        modelName: String,
-        reasoningStart: Date?,
-        reasoningEnd: Date?,
-        continuingIndex: Int?
-    ) {
-        guard !streamingContent.isEmpty || !streamingReasoning.isEmpty else { return }
-        let duration: Double? = reasoningStart.map { start in
-            max(0.1, (reasoningEnd ?? Date()).timeIntervalSince(start))
-        }
-        if let cIdx = continuingIndex, cIdx < sessionStore.currentSession.messages.count {
-            var existing = sessionStore.currentSession.messages[cIdx]
-            if !streamingReasoning.isEmpty {
-                existing.reasoning = existing.reasoning.isEmpty
-                    ? streamingReasoning
-                    : (existing.reasoning + "\n" + streamingReasoning)
-            }
-            if let addDur = duration {
-                existing.reasoningDurationSeconds = (existing.reasoningDurationSeconds ?? 0) + addDur
-            }
-            existing.content += streamingContent
-            existing.isIncomplete = true
-            sessionStore.currentSession.messages[cIdx] = existing
-        } else {
-            let partial = AgentMessage(
-                role: .assistant,
-                content: streamingContent,
-                reasoning: streamingReasoning,
-                reasoningDurationSeconds: duration,
-                modelName: modelName,
-                isIncomplete: true
-            )
-            sessionStore.currentSession.messages.append(partial)
-        }
-        sessionStore.saveCurrentSession()
     }
 
     private func executeSingleTool(

@@ -20,6 +20,20 @@ struct AgentToolCallWindow {
     private var current: [Signature] = []
     private(set) var allRepeated = false
 
+    func contains(_ name: String) -> Bool {
+        current.contains { $0.name == name }
+    }
+
+    // 恢复本轮已经成功的调用，避免续跑第一批重复执行。取消的调用仍可重新审批。
+    mutating func restoreSuccessfulCalls(from messages: [AgentMessage]) {
+        for message in messages.reversed() {
+            if message.role == .user { break }
+            for trace in message.toolTraces where trace.status == .succeeded {
+                current.append(Signature(name: trace.name, arguments: AgentJSONValue.parse(jsonString: trace.arguments)))
+            }
+        }
+    }
+
     mutating func beginBatch() {
         previous = current
         current = []

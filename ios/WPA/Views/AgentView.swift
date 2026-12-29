@@ -376,6 +376,7 @@ struct AgentView: View {
                         let isLastAssistant = !runner.isRunning && !runner.pageExpired
                             && msg.role == .assistant
                             && index == messages.count - 1
+                        let continuePartial = msg.isIncomplete && !sessionStore.currentSession.canResume
                         let renderedMsg: AgentMessage = {
                             guard isContinuingThis else { return msg }
                             var copy = msg
@@ -393,8 +394,9 @@ struct AgentView: View {
                             isStreaming: isContinuingThis,
                             allowAutoCollapseReasoning: isAutoScrollEnabled,
                             canRetry: isLastAssistant && !isEditing,
+                            continuePartial: continuePartial,
                             onRetry: isLastAssistant ? {
-                                if msg.isIncomplete {
+                                if continuePartial {
                                     runner.continueLastTurn(sessionStore: sessionStore, configStore: configStore)
                                 } else {
                                     runner.retryLastTurn(sessionStore: sessionStore, configStore: configStore)

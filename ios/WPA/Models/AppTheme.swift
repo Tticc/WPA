@@ -3,6 +3,8 @@ import UIKit
 
 /// 3+A 主题色体系：海盐青柠淡底 + 纯净极简黑字（阅读界面仍独立使用 ReaderTheme 护眼模式）
 enum AppTheme {
+    static let resumeAction = Color(uiColor: .systemBlue)
+
     // MARK: - 颜色工具
 
     private static func dynamicColor(_ uiColor: UIColor) -> Color {

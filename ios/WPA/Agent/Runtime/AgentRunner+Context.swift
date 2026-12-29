@@ -138,4 +138,42 @@ extension AgentRunner {
         let reason = (error as? AgentSummaryError)?.errorDescription ?? error.localizedDescription
         compressionNotice = "压缩失败，已保留原上下文。\(reason)"
     }
+
+    func persistPartialStreamIfAny(
+        sessionStore: AgentSessionStore,
+        modelName: String,
+        reasoningStart: Date?,
+        reasoningEnd: Date?,
+        continuingIndex: Int?
+    ) {
+        guard !streamingContent.isEmpty || !streamingReasoning.isEmpty else { return }
+        let duration: Double? = reasoningStart.map { start in
+            max(0.1, (reasoningEnd ?? Date()).timeIntervalSince(start))
+        }
+        if let cIdx = continuingIndex, cIdx < sessionStore.currentSession.messages.count {
+            var existing = sessionStore.currentSession.messages[cIdx]
+            if !streamingReasoning.isEmpty {
+                existing.reasoning = existing.reasoning.isEmpty
+                    ? streamingReasoning
+                    : (existing.reasoning + "\n" + streamingReasoning)
+            }
+            if let addDur = duration {
+                existing.reasoningDurationSeconds = (existing.reasoningDurationSeconds ?? 0) + addDur
+            }
+            existing.content += streamingContent
+            existing.isIncomplete = true
+            sessionStore.currentSession.messages[cIdx] = existing
+        } else {
+            let partial = AgentMessage(
+                role: .assistant,
+                content: streamingContent,
+                reasoning: streamingReasoning,
+                reasoningDurationSeconds: duration,
+                modelName: modelName,
+                isIncomplete: true
+            )
+            sessionStore.currentSession.messages.append(partial)
+        }
+        sessionStore.saveCurrentSession()
+    }
 }

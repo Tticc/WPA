@@ -16,13 +16,22 @@ struct AgentComposerBar: View {
     private var isEditing: Bool { editingMessage != nil || runner.delivery.editingID != nil }
     private var text: Binding<String> { isEditing ? $editText : $inputText }
     private var canSend: Bool { !text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    private var showStop: Bool { runner.isRunning && !canSend && !voiceInput.isActive }
+    private var showStop: Bool { runner.isRunning && !runner.isStopping && !canSend && !voiceInput.isActive }
+    private var showResume: Bool {
+        !runner.isRunning && !canSend && !isEditing && !voiceInput.isActive && sessionStore.currentSession.canResume
+    }
+    private var buttonIcon: String {
+        if showStop { return "stop.fill" }
+        if showResume { return "play.fill" }
+        return runner.delivery.editingID == nil ? "arrow.up" : "checkmark"
+    }
     private var sendButtonBackground: Color {
         if showStop { return .red }
+        if showResume { return AppTheme.resumeAction }
         return colorScheme == .dark ? AppTheme.softPillBackground : AppTheme.primaryText
     }
     private var sendButtonForeground: Color {
-        showStop || colorScheme == .light ? .white : AppTheme.primaryText
+        showStop || showResume || colorScheme == .light ? .white : AppTheme.primaryText
     }
 
     var body: some View {
@@ -94,7 +103,7 @@ struct AgentComposerBar: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
 
-                HStack(alignment: .bottom, spacing: 8) {
+                HStack(alignment: .bottom, spacing: AppTheme.Spacing.xs) {
                     TextField("给 Agent 发消息...", text: text, axis: .vertical)
                         .font(.subheadline)
                         .foregroundStyle(AppTheme.primaryText)
@@ -102,7 +111,8 @@ struct AgentComposerBar: View {
                         .focused(isInputFocused)
                         .disabled(voiceInput.isActive)
                         .padding(.vertical, 6)
-                        .padding(.horizontal, 4)
+                        .padding(.horizontal, AppTheme.Spacing.xxs)
+                        .frame(minHeight: AppTheme.ControlSize.regular)
 
                     Button {
                         if voiceInput.isActive {
@@ -118,7 +128,7 @@ struct AgentComposerBar: View {
                     } label: {
                         Image(systemName: voiceInput.isActive ? "mic.fill" : "mic")
                             .font(.subheadline.weight(.semibold))
-                            .frame(width: AppTheme.ControlSize.compact, height: AppTheme.ControlSize.compact)
+                            .frame(width: AppTheme.ControlSize.regular, height: AppTheme.ControlSize.regular)
                             .background(voiceInput.isActive ? AppTheme.softPillBackground : AppTheme.unselectedFill)
                             .foregroundStyle(voiceInput.isActive ? AppTheme.toggleTint : AppTheme.secondaryText)
                             .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.md, style: .continuous))
@@ -133,7 +143,11 @@ struct AgentComposerBar: View {
 
                     Button {
                         if showStop {
-                            runner.stop()
+                            runner.stop(sessionStore: sessionStore)
+                        } else if showResume {
+                            isInputFocused.wrappedValue = false
+                            isAutoScrollEnabled = true
+                            runner.continueLastTurn(sessionStore: sessionStore, configStore: configStore)
                         } else {
                             if voiceInput.isActive {
                                 let committed = voiceInput.stopImmediatelyAndCommit()
@@ -154,15 +168,15 @@ struct AgentComposerBar: View {
                             }
                         }
                     } label: {
-                        Image(systemName: showStop ? "stop.fill" : (runner.delivery.editingID == nil ? "arrow.up" : "checkmark"))
+                        Image(systemName: buttonIcon)
                             .font(.subheadline.weight(.semibold))
-                            .frame(width: AppTheme.ControlSize.compact, height: AppTheme.ControlSize.compact)
-                            .background(sendButtonBackground.opacity((showStop || canSend) ? 1.0 : 0.35))
+                            .frame(width: AppTheme.ControlSize.regular, height: AppTheme.ControlSize.regular)
+                            .background(sendButtonBackground.opacity((showStop || showResume || canSend) ? 1.0 : 0.35))
                             .foregroundStyle(sendButtonForeground)
                             .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.md, style: .continuous))
                     }
                     .buttonStyle(.plain)
-                    .disabled(!showStop && !canSend)
+                    .disabled(!showStop && !showResume && !canSend)
                     .accessibilityLabel(buttonLabel)
                 }
                 .padding(.horizontal, AppTheme.Spacing.xs)
@@ -208,9 +222,10 @@ struct AgentComposerBar: View {
 
     private var buttonLabel: String {
         if showStop { return "停止生成" }
+        if showResume { return "继续执行" }
         if runner.delivery.editingID != nil { return "保存修改" }
         if editingMessage != nil { return "重新提问" }
-        return runner.isRunning ? "加入待发送队列" : "发送"
+        return runner.isRunning && !runner.isStopping ? "加入待发送队列" : "发送"
     }
 
     private func endEditing() {
@@ -231,7 +246,7 @@ struct AgentComposerBar: View {
             endEditing()
             return
         }
-        let queued = runner.isRunning
+        let queued = runner.isRunning && !runner.isStopping
         guard runner.sendMessage(text.wrappedValue, replacing: editingMessage?.id,
                                  sessionStore: sessionStore, configStore: configStore) else { return }
         if editingMessage != nil {

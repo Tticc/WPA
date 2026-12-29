@@ -60,6 +60,8 @@ struct AgentSession: Identifiable, Codable, Equatable, Sendable {
     var updatedAt: TimeInterval
     var messages: [AgentMessage]
     var queuedMessages: [AgentQueuedMessage] = []
+    // nil 表示没有手动停止的任务。空集合表示任务可继续，但没有随它自动发送的消息。
+    var stoppedAutomaticIDs: Set<String>?
     var compactedSummary: String?
     var compactedThroughID: String?
     var compactionCount = 0
@@ -116,6 +118,7 @@ struct AgentSession: Identifiable, Codable, Equatable, Sendable {
         updatedAt = try c.decodeIfPresent(TimeInterval.self, forKey: .updatedAt) ?? createdAt
         messages = try c.decodeIfPresent([AgentMessage].self, forKey: .messages) ?? []
         queuedMessages = try c.decodeIfPresent([AgentQueuedMessage].self, forKey: .queuedMessages) ?? []
+        stoppedAutomaticIDs = try c.decodeIfPresent(Set<String>.self, forKey: .stoppedAutomaticIDs)
         compactedSummary = try c.decodeIfPresent(String.self, forKey: .compactedSummary)
         compactedThroughID = try c.decodeIfPresent(String.self, forKey: .compactedThroughID)
         compactionCount = try c.decodeIfPresent(Int.self, forKey: .compactionCount) ?? 0
