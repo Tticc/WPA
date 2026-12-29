@@ -10,6 +10,32 @@ struct AgentExecutionContext: Sendable {
     let turnIndex: Int
 }
 
+/// 只比较本批和上一批。调用 ID 与 JSON 对象键顺序不影响实际执行参数。
+struct AgentToolCallWindow {
+    private struct Signature: Equatable {
+        let name: String
+        let arguments: AgentJSONValue
+    }
+    private var previous: [Signature] = []
+    private var current: [Signature] = []
+    private(set) var allRepeated = false
+
+    mutating func beginBatch() {
+        previous = current
+        current = []
+        allRepeated = true
+    }
+
+    mutating func isDuplicate(_ name: String, arguments: AgentJSONValue) -> Bool {
+        let call = Signature(name: name, arguments: arguments)
+        if current.contains(call) { return true }
+        current.append(call)
+        if previous.contains(call) { return true }
+        allRepeated = false
+        return false
+    }
+}
+
 struct AgentToolOutput: Sendable {
     let content: String
     let isError: Bool

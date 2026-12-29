@@ -197,6 +197,21 @@ struct AgentLLMClient {
             if history.contains("暂停摘要") { try await Task.sleep(for: .seconds(10)) }
             return Reply(content: Self.digest, toolCalls: [])
         }
+        if let task = messages.last(where: { $0.role == .user })?.content, ["repeat", "limit"].contains(task) {
+            let count = messages.filter { $0.role == .tool }.count
+            if toolsSnapshot.isEmpty {
+                precondition(systemPrompt.contains("禁止调用工具"))
+                return Reply(content: "finished \(count)", toolCalls: [])
+            }
+            let args = task == "limit" ? "{\"step\":\(count)}"
+                : (count == 0 ? #"{"a":1,"b":2}"# : #"{ "b":2, "a":1 }"#)
+            var calls = [AgentToolCall(id: "call-\(count)", name: "test", arguments: args)]
+            if task == "repeat" && count == 0 {
+                calls.append(AgentToolCall(id: "same", name: "test", arguments: args))
+                calls.append(AgentToolCall(id: "other", name: "test", arguments: #"{"a":2}"#))
+            }
+            return Reply(content: "", toolCalls: calls)
+        }
         if messages.last?.content == "overflow" && !systemPrompt.contains("compact-result") {
             throw NSError(domain: "test", code: 400, userInfo: [NSLocalizedDescriptionKey: "maximum context length"])
         }
@@ -260,7 +275,7 @@ struct AgentLLMClient {
             throw URLError(.cancelled)
         case "tools":
             return Reply(content: "", toolCalls: ["1", "2"].map {
-                AgentToolCall(id: $0, name: AgentWebSearchTool.toolName, arguments: "{}")
+                AgentToolCall(id: $0, name: AgentWebSearchTool.toolName, arguments: "{\"id\":\($0)}")
             })
         case "stream":
             onDelta(Delta(contentDelta: "partial"))
@@ -293,6 +308,29 @@ struct AgentLLMClient {
 }
 
 try await checkStop()
+
+@MainActor func checkLoopLimits() async throws {
+    precondition(AgentConfig().maxLoopTurns == 8)
+    for (task, limit, count) in [("limit", 1, 0), ("limit", 2, 1), ("limit", 8, 7), ("repeat", 8, 4)] {
+        let runner = AgentRunner(), store = AgentSessionStore(), config = AgentConfigStore()
+        config.config.maxLoopTurns = limit
+        config.config.alwaysAllowedTools = ["test"]
+        precondition(runner.sendMessage(task, sessionStore: store, configStore: config))
+        precondition(runner.sendMessage("next", sessionStore: store, configStore: config))
+        try await waitUntil { !runner.isRunning }
+        let messages = store.currentSession.messages
+        precondition(messages.suffix(3).map(\.content) == ["finished \(count)", "next", "done"]
+                     && runner.bannerError.isEmpty && store.currentSession.queuedMessages.isEmpty,
+                     "Expected a tool-free final answer at limit \(limit)")
+        if task == "repeat" {
+            let results = messages.filter { $0.role == .tool }
+            precondition(results.compactMap(\.toolCallId) == ["call-0", "same", "other", "call-3"])
+            precondition(results.map { $0.content == "ok" } == [true, false, true, false])
+        }
+    }
+    print("PASS final answer, duplicate tool calls and queued delivery")
+}
+try await checkLoopLimits()
 
 func checkBookConfig() throws {
     let data = Data(#"{"zLibrarySearchEnabled":true,"zLibraryDownloadEnabled":true}"#.utf8)
@@ -549,12 +587,10 @@ try await checkImmediateSwitch()
     config.config.maxLoopTurns = 1
     send("tools")
     send("later")
-    try await waitUntil { runner.pendingApproval != nil }
-    runner.resolveApproval(.allowForSession)
     try await idle()
     precondition(!runner.bannerError.isEmpty && queue.map(\.content) == ["draft", "later"])
-    precondition(store.currentSession.messages.suffix(2).compactMap(\.toolCallId) == ["1", "2"])
-    print("PASS no automatic delivery at tool limit")
+    precondition(history.last == "tools" && runner.pendingApproval == nil)
+    print("PASS no execution or automatic delivery for forbidden final tool calls")
 }
 
 try await checkQueue()

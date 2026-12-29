@@ -292,6 +292,7 @@ final class AgentRunner: ObservableObject {
         var stopError: String?
         var completed = false
         var activeContinueIdx = continuingIndex
+        var callWindow = AgentToolCallWindow()
         // 仅在本次生成中将网页原文交给无工具权限的回答请求。
         var fetchedPages: [String: String] = [:]
 
@@ -313,7 +314,8 @@ final class AgentRunner: ObservableObject {
             activeToolTraces = []
             streamingModelName = config.trimmedModel
 
-            let snapshot = fetchedPages.isEmpty ? toolRegistry.makeSnapshot()
+            let finishing = callWindow.allRepeated || turnsExecuted == maxTurns
+            let snapshot = fetchedPages.isEmpty && !finishing ? toolRegistry.makeSnapshot()
                 : AgentToolRegistrySnapshot(definitions: [], toolsByName: [:])
 
             let sourceMessages = requestHistory(sessionStore.currentSession.messages, continuingIndex: activeContinueIdx)
@@ -328,7 +330,7 @@ final class AgentRunner: ObservableObject {
             if !compressionFailed && !compressedRetry {
                 do {
                     try await compactContext(store: sessionStore, config: config, key: apiKey,
-                                             snapshot: snapshot, manual: false, request: input, page: page)
+                                             snapshot: snapshot, manual: false, request: input, page: page, finishing: finishing)
                 } catch {
                     guard activeRunID == runID, sessionStore.currentSession.id == sessionId,
                           !Task.isCancelled, !(error is CancellationError) else {
@@ -348,7 +350,8 @@ final class AgentRunner: ObservableObject {
             let current = sessionStore.currentSession
             guard current.contextStart >= start else { break }
             let requestMessages = Array(input.dropFirst(current.contextStart - start))
-            let systemPrompt = contextPrompt(current, snapshot: snapshot, summary: current.activeSummary, page: page)
+            let systemPrompt = contextPrompt(current, snapshot: snapshot, summary: current.activeSummary,
+                                             page: page, finishing: finishing)
             let budget = AgentContextCompactor(config: config, snapshot: snapshot)
             if usage(requestMessages, prompt: systemPrompt, budget: budget, session: current) > AgentContextCompactor.inputLimit {
                 contextOverflow = true
@@ -389,8 +392,8 @@ final class AgentRunner: ObservableObject {
                 guard activeRunID == runID, sessionStore.currentSession.id == sessionId else { break }
                 requestingModel = false
                 try Task.checkCancellation()
-                if !fetchedPages.isEmpty && !result.toolCalls.isEmpty {
-                    bannerError = "已阻止读取网页后的额外工具调用。"
+                if (page || finishing) && !result.toolCalls.isEmpty {
+                    bannerError = page ? "已阻止读取网页后的额外工具调用。" : "已阻止收尾轮的工具调用，请重新提问。"
                     stopError = bannerError
                     break
                 }
@@ -446,6 +449,7 @@ final class AgentRunner: ObservableObject {
                 activeToolTraces = traces
 
                 var toolResultMessages: [AgentMessage] = []
+                callWindow.beginBatch()
                 for idx in result.toolCalls.indices {
                     let call = result.toolCalls[idx]
                     if Task.isCancelled {
@@ -456,6 +460,13 @@ final class AgentRunner: ObservableObject {
                         continue
                     }
                     let parsedArgs = AgentJSONValue.parse(jsonString: call.arguments)
+                    if callWindow.isDuplicate(call.name, arguments: parsedArgs) {
+                        let reason = "已跳过重复调用，请参考此前的工具结果。"
+                        traces[idx].status = .failed
+                        traces[idx].resultPreview = reason
+                        toolResultMessages.append(AgentMessage(role: .tool, content: reason, toolCallId: call.id))
+                        continue
+                    }
                     let toolStart = Date()
 
                     await hookPipeline.runBeforeToolUse(
@@ -678,24 +689,11 @@ final class AgentRunner: ObservableObject {
         callId: String, bookPreview: String?
     ) async -> AgentUserApprovalChoice {
         if Task.isCancelled { return .deny }
-        let preview: String
-        switch tool.name {
-        case AgentZLibraryDownloadTool.toolName:
-            preview = bookPreview ?? ""
-        case AgentWebFetchTool.toolName:
-            preview = AgentWebFetchTool.validatedURL(arguments)?.absoluteString ?? ""
-        case AgentSetAlarmTool.toolName:
-            preview = AgentSetAlarmTool.approvalPreview(arguments: arguments)
-        case AgentCancelAlarmTool.toolName:
-            preview = AgentCancelAlarmTool.approvalPreview(arguments: arguments)
-        default:
-            preview = arguments.stringify(prettyPrinted: false)
-        }
         pendingApproval = AgentPendingApproval(
             id: callId,
             toolName: tool.name,
             displayName: tool.displayName,
-            argumentsPreview: preview
+            argumentsPreview: tool.approvalPreview(arguments, bookPreview: bookPreview)
         )
         return await withCheckedContinuation { continuation in
             self.approvalContinuation = continuation

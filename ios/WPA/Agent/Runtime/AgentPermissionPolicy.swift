@@ -58,3 +58,20 @@ struct DefaultAgentPermissionPolicy: AgentPermissionEvaluating {
         }
     }
 }
+
+extension AgentToolDefinition {
+    @MainActor func approvalPreview(_ arguments: AgentJSONValue, bookPreview: String?) -> String {
+        switch name {
+        case AgentZLibraryDownloadTool.toolName:
+            return bookPreview ?? ""
+        case AgentWebFetchTool.toolName:
+            return AgentWebFetchTool.validatedURL(arguments)?.absoluteString ?? ""
+        case AgentSetAlarmTool.toolName:
+            return AgentSetAlarmTool.approvalPreview(arguments: arguments)
+        case AgentCancelAlarmTool.toolName:
+            return AgentCancelAlarmTool.approvalPreview(arguments: arguments)
+        default:
+            return arguments.stringify(prettyPrinted: false)
+        }
+    }
+}
