@@ -19,6 +19,7 @@ final class SpeechManager: NSObject, ObservableObject, AVSpeechSynthesizerDelega
 
     private let synthesizer = AVSpeechSynthesizer()
     private var paragraphs: [String] = []
+    private var activeBookKey: String = ""
     private var speechRate: Float = 0.52
     private var voiceIdentifier: String = ""
     private var stopToken: UUID = UUID()
@@ -125,6 +126,7 @@ final class SpeechManager: NSObject, ObservableObject, AVSpeechSynthesizerDelega
     func startReading(chapter: ChapterContent, fromParagraph startIdx: Int = 0, rate: Float, voiceId: String) {
         self.speechRate = rate
         self.voiceIdentifier = voiceId
+        self.activeBookKey = chapter.bookKey
         self.activeBookTitle = chapter.bookTitle
         self.activeChapterTitle = chapter.chapterTitle
         var lines = [chapter.chapterTitle] + chapter.paragraphs
@@ -139,6 +141,7 @@ final class SpeechManager: NSObject, ObservableObject, AVSpeechSynthesizerDelega
         let safeIdx = max(0, min(startIdx, lines.count - 1))
         self.isSpeaking = true
         self.isPaused = false
+        ReadingTimeTracker.shared.beginListening(bookKey: chapter.bookKey)
         speakParagraph(at: safeIdx, expectedToken: stopToken)
     }
 
@@ -157,6 +160,7 @@ final class SpeechManager: NSObject, ObservableObject, AVSpeechSynthesizerDelega
         guard isSpeaking, !isPaused else { return }
         synthesizer.pauseSpeaking(at: .word)
         isPaused = true
+        ReadingTimeTracker.shared.endListening()
         updateNowPlayingInfo(playing: false)
     }
 
@@ -165,6 +169,9 @@ final class SpeechManager: NSObject, ObservableObject, AVSpeechSynthesizerDelega
         configureAudioSession()
         synthesizer.continueSpeaking()
         isPaused = false
+        if !activeBookKey.isEmpty {
+            ReadingTimeTracker.shared.beginListening(bookKey: activeBookKey)
+        }
         updateNowPlayingInfo(playing: true)
     }
 
@@ -173,9 +180,11 @@ final class SpeechManager: NSObject, ObservableObject, AVSpeechSynthesizerDelega
         synthesizer.stopSpeaking(at: .immediate)
         isSpeaking = false
         isPaused = false
+        activeBookKey = ""
         currentParagraphIndex = -1
         paragraphs = []
         cancelSleepTimer()
+        ReadingTimeTracker.shared.endListening()
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
@@ -226,6 +235,7 @@ final class SpeechManager: NSObject, ObservableObject, AVSpeechSynthesizerDelega
 
     private func handleUtteranceFinished(token: UUID) {
         guard token == stopToken, isSpeaking else { return }
+        ReadingTimeTracker.shared.noteListeningProgress()
         let nextIdx = currentParagraphIndex + 1
         if nextIdx < paragraphs.count {
             speakParagraph(at: nextIdx, expectedToken: token)

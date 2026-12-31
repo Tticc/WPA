@@ -30,6 +30,9 @@ struct Book: Identifiable, Codable, Hashable {
     var description: String = ""
     var wordCount: Int = 0
     var readFinished: Int = 0
+    var readSeconds: Int = 0
+    var startedAt: Int = 0
+    var finishedAt: Int = 0
     var chapterIndex: Int = 0
     var epubProgress: EpubProgress? = nil
 
@@ -144,6 +147,9 @@ struct Book: Identifiable, Codable, Hashable {
         case description
         case wordCount = "word_count"
         case readFinished = "read_finished"
+        case readSeconds = "read_seconds"
+        case startedAt = "started_at"
+        case finishedAt = "finished_at"
         case chapterIndex = "chapter_index"
         case epubProgress = "epub_progress"
     }
@@ -175,6 +181,9 @@ struct Book: Identifiable, Codable, Hashable {
         description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
         wordCount = try c.decodeIfPresent(Int.self, forKey: .wordCount) ?? 0
         readFinished = try c.decodeIfPresent(Int.self, forKey: .readFinished) ?? 0
+        readSeconds = try c.decodeIfPresent(Int.self, forKey: .readSeconds) ?? 0
+        startedAt = try c.decodeIfPresent(Int.self, forKey: .startedAt) ?? 0
+        finishedAt = try c.decodeIfPresent(Int.self, forKey: .finishedAt) ?? 0
         chapterIndex = try c.decodeIfPresent(Int.self, forKey: .chapterIndex) ?? 0
         epubProgress = try c.decodeIfPresent(EpubProgress.self, forKey: .epubProgress)
     }

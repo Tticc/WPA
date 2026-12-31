@@ -491,4 +491,26 @@ final class APIClient {
         ]
         _ = try await requestJSON(EpubProgressResponse.self, url: url, method: "POST", body: body)
     }
+
+    func uploadReadingSessions(
+        baseURL: String,
+        sessions: [PendingReadingSession]
+    ) async throws -> ReadingSessionsUploadResponse {
+        let url = try makeURL(baseURL: baseURL, path: "/api/reading/sessions")
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 20
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let payload: [String: [PendingReadingSession]] = ["sessions": sessions]
+        req.httpBody = try JSONEncoder().encode(payload)
+        let (data, resp) = try await session.data(for: req)
+        guard let http = resp as? HTTPURLResponse else {
+            throw APIError.badStatus(0, "无 HTTP 响应")
+        }
+        guard (200...299).contains(http.statusCode) else {
+            let text = String(data: data, encoding: .utf8) ?? ""
+            throw APIError.badStatus(http.statusCode, text)
+        }
+        return try JSONDecoder().decode(ReadingSessionsUploadResponse.self, from: data)
+    }
 }

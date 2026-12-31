@@ -213,9 +213,28 @@ class BookshelfStore:
                 ("description", "TEXT NOT NULL DEFAULT ''"),
                 ("word_count", "INTEGER NOT NULL DEFAULT 0"),
                 ("read_finished", "INTEGER NOT NULL DEFAULT 0"),
+                ("read_seconds", "INTEGER NOT NULL DEFAULT 0"),
+                ("started_at", "INTEGER NOT NULL DEFAULT 0"),
+                ("finished_at", "INTEGER NOT NULL DEFAULT 0"),
             ):
                 if col_name not in book_cols:
                     self._conn.execute(f"ALTER TABLE books ADD COLUMN {col_name} {col_ddl}")
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS reading_sessions (
+                    session_id TEXT PRIMARY KEY,
+                    book_key TEXT NOT NULL,
+                    source TEXT NOT NULL DEFAULT '',
+                    started_at INTEGER NOT NULL,
+                    ended_at INTEGER NOT NULL,
+                    duration_sec INTEGER NOT NULL,
+                    created_at INTEGER NOT NULL
+                )
+                """
+            )
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_reading_sessions_book ON reading_sessions(book_key, started_at DESC)"
+            )
             self._conn.execute(
                 "UPDATE books SET created_at = updated_at WHERE created_at = 0 AND updated_at > 0"
             )
@@ -1144,7 +1163,7 @@ class BookshelfStore:
             requested_source = "manual"
         with self._lock:
             existing = self._conn.execute(
-                "SELECT category_source FROM books WHERE book_key = ?",
+                "SELECT category_source, finished_at FROM books WHERE book_key = ?",
                 (clean_key,),
             ).fetchone()
             if not existing:
@@ -1168,6 +1187,13 @@ class BookshelfStore:
             if read_finished is not None:
                 updates.append("read_finished = ?")
                 values.append(1 if read_finished else 0)
+                if read_finished:
+                    if int(existing["finished_at"] or 0) == 0:
+                        updates.append("finished_at = ?")
+                        values.append(int(time.time()))
+                else:
+                    updates.append("finished_at = ?")
+                    values.append(0)
             if updates:
                 values.append(clean_key)
                 self._conn.execute(
@@ -1312,10 +1338,91 @@ class BookshelfStore:
         except Exception:
             return None
 
+    def record_reading_sessions(self, sessions: list[dict]) -> dict:
+        """幂等入账客户端上报的阅读会话明细，并累加 books.read_seconds / 更新更早 started_at。"""
+        max_batch = 200
+        max_duration = 14400
+        allowed_sources = {"ios_txt", "ios_epub", "ios_listen", "pwa", "userscript", ""}
+        if len(sessions) > max_batch:
+            raise ValueError("too many sessions")
+
+        accepted = 0
+        duplicate = 0
+        ignored = 0
+        now = int(time.time())
+
+        def _is_strict_int(val) -> bool:
+            return isinstance(val, int) and not isinstance(val, bool)
+
+        with self._lock:
+            for item in sessions:
+                if not isinstance(item, dict):
+                    ignored += 1
+                    continue
+                session_id = str(item.get("session_id") or "").strip()
+                book_key = str(item.get("book_key") or "").strip()
+                raw_source = str(item.get("source") or "").strip().lower()
+                source = raw_source if raw_source in allowed_sources else ""
+                started_at = item.get("started_at")
+                ended_at = item.get("ended_at")
+                duration_sec = item.get("duration_sec")
+
+                if (
+                    not session_id
+                    or len(session_id) > 128
+                    or not book_key
+                    or not _is_strict_int(started_at)
+                    or not _is_strict_int(ended_at)
+                    or not _is_strict_int(duration_sec)
+                    or started_at <= 0
+                    or ended_at < started_at
+                    or duration_sec < 1
+                    or duration_sec > max_duration
+                ):
+                    ignored += 1
+                    continue
+
+                exists = self._conn.execute(
+                    "SELECT 1 FROM books WHERE book_key = ?",
+                    (book_key,),
+                ).fetchone()
+                if not exists:
+                    ignored += 1
+                    continue
+
+                cur = self._conn.execute(
+                    """
+                    INSERT OR IGNORE INTO reading_sessions
+                        (session_id, book_key, source, started_at, ended_at, duration_sec, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (session_id, book_key, source, started_at, ended_at, duration_sec, now),
+                )
+                if cur.rowcount == 0:
+                    duplicate += 1
+                    continue
+
+                accepted += 1
+                self._conn.execute(
+                    """
+                    UPDATE books
+                    SET read_seconds = read_seconds + ?,
+                        started_at = CASE
+                            WHEN started_at = 0 OR started_at > ? THEN ?
+                            ELSE started_at
+                        END
+                    WHERE book_key = ?
+                    """,
+                    (duration_sec, started_at, started_at, book_key),
+                )
+            self._conn.commit()
+        return {"accepted": accepted, "duplicate": duplicate, "ignored": ignored}
+
     def delete_book(self, book_key: str) -> None:
         with self._lock:
             self._conn.execute("DELETE FROM books WHERE book_key = ?", (book_key,))
             self._conn.execute("DELETE FROM cached_chapters WHERE book_key = ?", (book_key,))
+            self._conn.execute("DELETE FROM reading_sessions WHERE book_key = ?", (book_key,))
             self._conn.execute("DELETE FROM app_settings WHERE k = ?", (f"epub_prog::{book_key}",))
             self._conn.execute("DELETE FROM app_settings WHERE k = ?", (f"epub_meta_backfilled_v1::{book_key}",))
             self._conn.commit()

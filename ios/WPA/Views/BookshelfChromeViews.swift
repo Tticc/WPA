@@ -165,3 +165,63 @@ struct BookshelfSearchResultRow: View {
         .buttonStyle(.plain)
     }
 }
+
+struct BookshelfStatusButton: View {
+    let isOnline: Bool
+    let isLoading: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(isOnline ? AppTheme.toggleTint : Color.orange)
+                    .frame(width: 7, height: 7)
+                Text(isOnline ? "在线" : "离线")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(AppTheme.primaryText)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .padding(.horizontal, AppTheme.Spacing.xxs)
+            .fixedSize(horizontal: true, vertical: false)
+        }
+        .disabled(isLoading)
+        .accessibilityLabel(isOnline ? "Tailscale 在线，点击刷新" : "离线模式，点击重试")
+    }
+}
+
+struct BookshelfMoreMenu: View {
+    let unclassifiedCount: Int
+    let autoClassifiableCount: Int
+    let isClassifying: Bool
+    @Binding var autoClassifyNewBooks: Bool
+    let onClassifyUnclassified: () -> Void
+    let onReclassifyAuto: () -> Void
+
+    var body: some View {
+        Menu {
+            Button(action: onClassifyUnclassified) {
+                Label(
+                    unclassifiedCount == 0 ? "AI 分类（无未分类）" : "AI 分类未分类书籍（\(unclassifiedCount) 本）",
+                    systemImage: "sparkles"
+                )
+            }
+            .disabled(isClassifying || unclassifiedCount == 0)
+
+            Toggle(isOn: $autoClassifyNewBooks) {
+                Label("新书导入后自动 AI 分类", systemImage: "wand.and.stars")
+            }
+
+            Divider()
+
+            Button(action: onReclassifyAuto) {
+                Label("重分非手动书籍（保留手动）", systemImage: "arrow.triangle.2.circlepath")
+            }
+            .disabled(isClassifying || autoClassifiableCount == 0)
+        } label: {
+            Image(systemName: "ellipsis.circle")
+        }
+        .accessibilityLabel("书架更多操作")
+    }
+}

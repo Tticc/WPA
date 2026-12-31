@@ -92,20 +92,25 @@ struct EpubReaderView: View {
                     convertToSimplified: convertToSimplified,
                     scrollForwardToken: scrollForwardToken,
                     onTap: { ratioY in
+                        ReadingTimeTracker.shared.noteActivity()
                         handleReaderTap(ratioY: ratioY)
                     },
                     onProgress: { ratio in
                         userInteracted = true
                         currentScrollRatio = ratio
+                        ReadingTimeTracker.shared.noteActivity()
                         scheduleProgressSave()
                     },
                     onImageTap: { url in
+                        ReadingTimeTracker.shared.noteActivity()
                         previewImageURL = url
                     },
                     onLinkTap: { targetURL in
+                        ReadingTimeTracker.shared.noteActivity()
                         handleInternalLink(targetURL)
                     },
                     onNav: { action in
+                        ReadingTimeTracker.shared.noteActivity()
                         switch action {
                         case "prev":
                             moveChapter(delta: -1)
@@ -138,6 +143,7 @@ struct EpubReaderView: View {
         }
         .onDisappear {
             flushProgressNow()
+            ReadingTimeTracker.shared.endReading(bookKey: book.bookKey, source: .iosEpub)
         }
         .sheet(isPresented: $showTOC) {
             if let meta {
@@ -387,6 +393,7 @@ struct EpubReaderView: View {
             self.unpackedRoot = unpacked
             applyInitialPosition(meta: finalMeta, progress: localProg)
             isLoading = false
+            ReadingTimeTracker.shared.beginReading(bookKey: book.bookKey, source: .iosEpub)
 
             // 后台静默核对云端进度，不阻塞本地秒开
             let baseURL = settings.normalizedBaseURL

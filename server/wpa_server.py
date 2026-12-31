@@ -26,6 +26,7 @@ import bark_notifier as bark_module  # noqa: E402
 import ebook_importer  # noqa: E402
 import epub_routes  # noqa: E402
 import pwa  # noqa: E402
+import reading_routes  # noqa: E402
 import vocab_module  # noqa: E402
 import vps_monitor  # noqa: E402
 from bookshelf_store import (  # noqa: E402
@@ -698,6 +699,9 @@ def make_handler(
                 return
 
             if epub_routes.handle_epub_post(self, parsed, params, store=store):
+                return
+
+            if reading_routes.handle_reading_post(self, parsed, params, store=store):
                 return
 
             if pwa.handle_pwa_post(self, parsed, params, store=store):

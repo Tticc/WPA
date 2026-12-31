@@ -104,6 +104,7 @@ private final class ReaderScrollHolder: ObservableObject {
         let minY = -sv.adjustedContentInset.top
         let y = max(0, sv.contentOffset.y - minY)
         guard abs(y - lastSavedY) >= 4 else { return }
+        ReadingTimeTracker.shared.noteActivity()
 
         let url = activeChapterUrl
         saveDebounceTask?.cancel()
@@ -474,6 +475,7 @@ struct ReaderView: View {
         }
         .onDisappear {
             scrollHolder.saveImmediately()
+            ReadingTimeTracker.shared.endReading(bookKey: book.bookKey, source: .iosTxt)
             prefetchTask?.cancel()
             toastTask?.cancel()
         }
@@ -568,6 +570,7 @@ struct ReaderView: View {
 
     // 点击区域：顶部 0%~40% 呼出菜单，40%~100% 向下翻屏（不设向上翻屏，到章末不自动切下一章）
     private func handleReaderTap(globalY: CGFloat, viewportTopY: CGFloat, viewportHeight: CGFloat) {
+        ReadingTimeTracker.shared.noteActivity()
         if showChrome {
             withAnimation(.easeInOut(duration: 0.18)) {
                 showChrome = false
@@ -1257,6 +1260,7 @@ struct ReaderView: View {
         }
         currentChapter = chapter
         errorMessage = ""
+        ReadingTimeTracker.shared.beginReading(bookKey: book.bookKey, source: .iosTxt)
     }
 
     @discardableResult

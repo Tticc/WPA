@@ -21,6 +21,7 @@ struct BookshelfView: View {
     @EnvironmentObject private var epubStore: EpubLocalStore
     @EnvironmentObject private var speech: SpeechManager
     @EnvironmentObject private var notifier: NotificationManager
+    @EnvironmentObject private var readingTracker: ReadingTimeTracker
 
     @State private var books: [Book] = []
     @State private var selectedTab: BookshelfTab = .default
@@ -32,6 +33,7 @@ struct BookshelfView: View {
     @State private var toastMessage: String = ""
     @State private var activeDestination: ReaderDestination?
     @State private var activeGroup: GroupRoute?
+    @State private var showMyReading: Bool = false
     @State private var tocBook: Book?
     @State private var categoryBook: Book?
     @State private var bookToDelete: Book?
@@ -107,26 +109,18 @@ struct BookshelfView: View {
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button {
+                    BookshelfStatusButton(isOnline: isOnline, isLoading: isLoading) {
                         Task { await refreshBooks() }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Circle()
-                                .fill(isOnline ? AppTheme.toggleTint : Color.orange)
-                                .frame(width: 7, height: 7)
-                            Text(isOnline ? "在线" : "离线")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(AppTheme.primaryText)
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                        }
-                        .padding(.horizontal, AppTheme.Spacing.xxs)
-                        .fixedSize(horizontal: true, vertical: false)
                     }
-                    .disabled(isLoading)
-                    .accessibilityLabel(isOnline ? "Tailscale 在线，点击刷新" : "离线模式，点击重试")
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        showMyReading = true
+                    } label: {
+                        Image(systemName: "clock")
+                    }
+                    .accessibilityLabel("我的阅读")
+
                     Button {
                         toggleSearch()
                     } label: {
@@ -145,33 +139,14 @@ struct BookshelfView: View {
                     }
                     .accessibilityLabel("刷新书架")
 
-                    Menu {
-                        Button {
-                            Task { await runAIClassify(targets: unclassifiedBooks, label: "未分类书籍") }
-                        } label: {
-                            Label(
-                                unclassifiedBooks.isEmpty ? "AI 分类（无未分类）" : "AI 分类未分类书籍（\(unclassifiedBooks.count) 本）",
-                                systemImage: "sparkles"
-                            )
-                        }
-                        .disabled(isClassifying || unclassifiedBooks.isEmpty)
-
-                        Toggle(isOn: $autoClassifyNewBooks) {
-                            Label("新书导入后自动 AI 分类", systemImage: "wand.and.stars")
-                        }
-
-                        Divider()
-
-                        Button {
-                            Task { await runAIClassify(targets: autoClassifiableBooks, label: "非手动书籍") }
-                        } label: {
-                            Label("重分非手动书籍（保留手动）", systemImage: "arrow.triangle.2.circlepath")
-                        }
-                        .disabled(isClassifying || autoClassifiableBooks.isEmpty)
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                    }
-                    .accessibilityLabel("书架更多操作")
+                    BookshelfMoreMenu(
+                        unclassifiedCount: unclassifiedBooks.count,
+                        autoClassifiableCount: autoClassifiableBooks.count,
+                        isClassifying: isClassifying,
+                        autoClassifyNewBooks: $autoClassifyNewBooks,
+                        onClassifyUnclassified: { Task { await runAIClassify(targets: unclassifiedBooks, label: "未分类书籍") } },
+                        onReclassifyAuto: { Task { await runAIClassify(targets: autoClassifiableBooks, label: "非手动书籍") } }
+                    )
                 }
             }
             .navigationDestination(item: $activeDestination) { dest in
@@ -199,6 +174,15 @@ struct BookshelfView: View {
                     onDelete: { bookToDelete = $0 },
                     onAIClassify: { Task { await runAIClassify(targets: unclassifiedBooks, label: "未分类书籍") } },
                     isClassifying: isClassifying
+                )
+            }
+            .navigationDestination(isPresented: $showMyReading) {
+                MyReadingView(
+                    books: books,
+                    localProgressRatio: { localProgressRatio(for: $0) },
+                    onOpen: { openBookForReading($0) },
+                    onToggleReadFinished: { book in Task { await toggleReadFinished(book) } },
+                    onRefresh: { await refreshBooks() }
                 )
             }
             .onChange(of: activeDestination) { _, dest in
@@ -233,6 +217,7 @@ struct BookshelfView: View {
                     tocBook = nil
                     categoryBook = nil
                     activeGroup = nil
+                    showMyReading = false
                     activeDestination = nil
                 }
             }
@@ -369,18 +354,7 @@ struct BookshelfView: View {
             )
         }
         .buttonStyle(.plain)
-        .contextMenu {
-            BookshelfBookContextMenu(
-                book: book,
-                onOpen: { openBookForReading($0) },
-                onShowTOC: { tocBook = $0 },
-                onDownload: { b in Task { await downloadBookOffline(b) } },
-                onTogglePin: { b in Task { await togglePin(b) } },
-                onEditCategory: { categoryBook = $0 },
-                onToggleReadFinished: { b in Task { await toggleReadFinished(b) } },
-                onDelete: { bookToDelete = $0 }
-            )
-        }
+        .contextMenu { bookContextMenu(for: book) }
     }
 
     // MARK: - 搜索态（保留 List 以完整复用 ZLibrarySearchSectionView）
@@ -557,6 +531,7 @@ struct BookshelfView: View {
         var lastError: Error?
         for attempt in 0..<2 {
             do {
+                _ = await readingTracker.flushPendingSessions(baseURL: settings.normalizedBaseURL)
                 let list = try await APIClient.shared.fetchBooks(baseURL: settings.normalizedBaseURL)
                 guard refreshID == id else { return }
                 books = list
@@ -692,6 +667,7 @@ struct BookshelfView: View {
     private func deleteFromServer(_ book: Book) async {
         do {
             try await APIClient.shared.deleteBook(baseURL: settings.normalizedBaseURL, bookKey: book.bookKey)
+            readingTracker.clearBookPending(bookKey: book.bookKey)
             localStore.clearBookLocalCache(bookKey: book.bookKey)
             epubStore.clearEpub(bookKey: book.bookKey)
             BookshelfCoverCache.shared.invalidate(bookKey: book.bookKey)
