@@ -23,7 +23,12 @@ struct ZLibrarySearchSectionView: View {
                 }
             }
 
-            if zlibService.lastSubmittedQuery != trimmedQuery {
+            if let item = zlibService.manualTransfer, zlibService.lastSubmittedQuery != trimmedQuery {
+                Text("当前书籍处理完成或取消后，可重新搜索。")
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.secondaryText)
+                resultRow(item)
+            } else if zlibService.lastSubmittedQuery != trimmedQuery {
                 HStack(spacing: 10) {
                     Text("按键盘右下角「搜索」键检索 Z-Library")
                         .font(.subheadline)
@@ -174,8 +179,17 @@ struct ZLibrarySearchSectionView: View {
                 ProgressView(value: progress)
                     .tint(AppTheme.toggleTint)
             } else if case .uploading(let progress) = phase {
-                ProgressView(value: progress)
-                    .tint(AppTheme.toggleTint)
+                HStack(spacing: AppTheme.Spacing.xs) {
+                    ProgressView(value: progress)
+                        .tint(AppTheme.toggleTint)
+                    Button(progress >= 1 ? "停止等待" : "取消上传") {
+                        zlibService.cancelManualUpload(for: item.id)
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.red)
+                    .frame(minHeight: AppTheme.ControlSize.regular)
+                    .buttonStyle(.plain)
+                }
             } else if case .failed(let message) = phase {
                 Text(message)
                     .font(.caption2)
@@ -294,7 +308,7 @@ struct ZLibrarySearchSectionView: View {
                     .font(.caption.weight(.medium))
                     .foregroundStyle(AppTheme.positiveText)
             case .uploading(let progress):
-                if progress >= 0.995 {
+                if progress >= 1 {
                     HStack(spacing: 6) {
                         ProgressView().scaleEffect(0.8)
                         Text("入库中…")
@@ -316,7 +330,7 @@ struct ZLibrarySearchSectionView: View {
                 Button {
                     onDownload(item)
                 } label: {
-                    Text(canRetryUpload ? "重试上传" : "重试")
+                    Text(canRetryUpload ? "重试上传" : "重新下载")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(AppTheme.primaryText)
                         .padding(.horizontal, 10)

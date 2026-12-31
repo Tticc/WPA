@@ -18,6 +18,7 @@ enum ZLibraryServiceError: String, LocalizedError {
     case wrongBook = "详情页与所选书籍不一致，已停止下载"
     case unsupported = "没有符合所选格式的 EPUB / TXT 文件"
     case download = "下载失败，请检查网络或稍后重试"
+    case uploadCancelled = "已停止上传请求，重试时会先检查书架。"
     case upload = "未能确认入库成功，请刷新书架检查后再重试"
 
     var errorDescription: String? { rawValue }
@@ -43,6 +44,7 @@ final class ZLibraryWebService: NSObject, ObservableObject, WKNavigationDelegate
     @Published private var active: Operation?
     @Published private var pendingUploads: [String: PendingUpload] = [:]
     @Published private(set) var isCleaningDownloads = false
+    var manualTransfer: ZLibraryBookItem? { active?.agent == false ? active?.item : nil }
     var isDownloadingAny: Bool { active?.item != nil }
     var downloadFilesBusy: Bool { isDownloadingAny || isCleaningDownloads }
 
@@ -160,6 +162,7 @@ final class ZLibraryWebService: NSObject, ObservableObject, WKNavigationDelegate
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { resetSearch(); return }
         if let op = active, !op.agent, op.item == nil { cancel(op, error: CancellationError()) }
+        guard manualTransfer == nil else { return }
         lastSubmittedQuery = trimmed
         searchResults = []
         searchError = ""
@@ -218,6 +221,8 @@ final class ZLibraryWebService: NSObject, ObservableObject, WKNavigationDelegate
                 return
             }
             pendingUploads.removeValue(forKey: item.id)
+            downloadPhaseByBookId[item.id] = .failed("临时文件已失效，请确认后重新下载。")
+            return
         }
         guard let url = resolveURL(item.detailURL, baseURL: zLibraryBaseURL) else {
             downloadPhaseByBookId[item.id] = .failed(ZLibraryServiceError.invalidURL.rawValue)
@@ -598,6 +603,24 @@ final class ZLibraryWebService: NSObject, ObservableObject, WKNavigationDelegate
         }
     }
 
+    func cancelManualUpload(for id: String) {
+        guard let op = active, manualTransfer?.id == id,
+              case .uploading = downloadPhaseByBookId[id] else { return }
+        failUpload(op, error: ZLibraryServiceError.uploadCancelled)
+    }
+
+    private func failUpload(_ op: Operation, error: Error) {
+        guard active === op else { return }
+        op.uploading = false
+        if !op.agent, let id = op.item?.id, let file = op.tempURL,
+           FileManager.default.fileExists(atPath: file.path) {
+            pendingUploads[id] = PendingUpload(fileURL: file, filename: op.filename)
+            // Detach from op so release() preserves the downloaded file for upload retry.
+            op.tempURL = nil
+        }
+        cancel(op, error: error)
+    }
+
     private func startUpload(_ op: Operation, item: ZLibraryBookItem, file: URL) {
         if !op.agent { downloadPhaseByBookId[item.id] = .uploading(progress: 0) }
         let itemId = item.id
@@ -607,10 +630,22 @@ final class ZLibraryWebService: NSObject, ObservableObject, WKNavigationDelegate
         op.worker = Task { [self] in
             guard active === op else { return }
             do {
+                if !op.agent, pendingUploads[itemId] != nil {
+                    // A cancelled request may already have committed on the VPS.
+                    guard !item.expectedBookKey.isEmpty else { throw ZLibraryServiceError.wrongBook }
+                    let books = try await APIClient.shared.fetchBooks(baseURL: op.server)
+                    guard active === op else { return }
+                    if books.contains(where: { $0.bookKey == item.expectedBookKey }) {
+                        pendingUploads[itemId] = nil
+                        downloadPhaseByBookId[itemId] = .done
+                        release(op)
+                        return
+                    }
+                }
                 try await op.beforeUpload()
                 try Task.checkCancellation()
             } catch {
-                cancel(op, error: error)
+                failUpload(op, error: error)
                 return
             }
             guard active === op else { return }
@@ -623,6 +658,7 @@ final class ZLibraryWebService: NSObject, ObservableObject, WKNavigationDelegate
                     siteName: "Z-Library", catalogURL: item.detailURL, year: item.year,
                     onProgress: onProgress
                 )
+                guard active === op else { return }
                 guard response.ok else { throw ZLibraryServiceError.upload }
                 if response.bookFormat.lowercased() == "epub", !response.bookKey.isEmpty {
                     // 原版 EPUB 上传成功后顺手保存在本机，打开即离线可读
@@ -634,16 +670,7 @@ final class ZLibraryWebService: NSObject, ObservableObject, WKNavigationDelegate
                 op.onImport?(.success(response))
                 op.onImport = nil
             } catch {
-                op.uploading = false
-                if !op.agent, FileManager.default.fileExists(atPath: file.path) {
-                    if let old = pendingUploads.removeValue(forKey: itemId), old.fileURL != file {
-                        try? FileManager.default.removeItem(at: old.fileURL)
-                    }
-                    pendingUploads[itemId] = PendingUpload(fileURL: file, filename: op.filename)
-                    // Detach from op so release() preserves the downloaded file for upload retry.
-                    op.tempURL = nil
-                }
-                cancel(op, error: op.agent ? ZLibraryServiceError.upload : error)
+                failUpload(op, error: op.agent ? ZLibraryServiceError.upload : error)
             }
         }
     }
