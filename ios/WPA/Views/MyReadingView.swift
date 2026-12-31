@@ -13,7 +13,7 @@ struct MyReadingView: View {
     @FocusState private var isSearchFocused: Bool
 
     private var booksByKey: [String: Book] {
-        Dictionary(uniqueKeysWithValues: books.map { ($0.bookKey, $0) })
+        Dictionary(books.map { ($0.bookKey, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
     private var sections: [MyReadingYearSection] {

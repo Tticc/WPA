@@ -26,10 +26,12 @@ func assertEq<T: Equatable>(_ lhs: T, _ rhs: T, _ msg: String) {
 do {
     var eng = ReadingSessionEngine()
     assertEq(eng.startReading(bookKey: "b1", source: .iosTxt, nowClock: 0, nowWall: 1000, idGenerator: nextId), [], "start")
+    assertEq(eng.noteActivity(nowClock: 100, nowWall: 1100, idGenerator: nextId), [], "act 100")
     assertEq(eng.tick(nowClock: 199, nowWall: 1199, idGenerator: nextId), [], "tick 199")
     assertEq(eng.endReading(bookKey: "b1", source: .iosTxt, nowClock: 199, nowWall: 1199, idGenerator: nextId), [], "end 199")
 
     _ = eng.startReading(bookKey: "b1", source: .iosEpub, nowClock: 300, nowWall: 1300, idGenerator: nextId)
+    _ = eng.noteActivity(nowClock: 400, nowWall: 1400, idGenerator: nextId)
     assertEq(eng.handleAppBackground(nowClock: 499, nowWall: 1499, idGenerator: nextId), [], "bg 199")
 
     _ = eng.startReading(bookKey: "b1", source: .iosTxt, nowClock: 600, nowWall: 1600, idGenerator: nextId)
@@ -83,7 +85,7 @@ do {
 do {
     var eng = ReadingSessionEngine()
     _ = eng.startReading(bookKey: "b4", source: .iosTxt, nowClock: 0, nowWall: 4000, idGenerator: nextId)
-    _ = eng.startReading(bookKey: "b4", source: .iosTxt, nowClock: 120, nowWall: 4120, idGenerator: nextId)
+    _ = eng.startReading(bookKey: "b4", source: .iosTxt, nowClock: 100, nowWall: 4100, idGenerator: nextId)
     let out = eng.endReading(bookKey: "b4", source: .iosTxt, nowClock: 205, nowWall: 4205, idGenerator: nextId)
     assertEq(out.map(\.durationSec), [205], "chapter switch keeps warmup")
 

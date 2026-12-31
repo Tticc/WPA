@@ -22,6 +22,7 @@ final class ReadingTimeTracker: ObservableObject {
     private var activeListeningBookKey: String = ""
     private var lastActivityAcceptedAt: Double = -1
     private var foregroundTickTimer: Timer?
+    private var backgroundTaskId: UIBackgroundTaskIdentifier = .invalid
     private var isFlushing: Bool = false
     private var observers: [NSObjectProtocol] = []
 
@@ -269,23 +270,25 @@ final class ReadingTimeTracker: ObservableObject {
         }
     }
 
+    private func endBackgroundTaskIfNeeded() {
+        guard backgroundTaskId != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backgroundTaskId)
+        backgroundTaskId = .invalid
+    }
+
     private func triggerBackgroundFlush() {
         let baseURL = currentBaseURL
         guard !baseURL.isEmpty else { return }
-        var taskId: UIBackgroundTaskIdentifier = .invalid
-        taskId = UIApplication.shared.beginBackgroundTask(withName: "WPA.ReadingStatsFlush") {
-            if taskId != .invalid {
-                UIApplication.shared.endBackgroundTask(taskId)
-                taskId = .invalid
+        endBackgroundTaskIfNeeded()
+        backgroundTaskId = UIApplication.shared.beginBackgroundTask(withName: "WPA.ReadingStatsFlush") { [weak self] in
+            Task { @MainActor in
+                self?.endBackgroundTaskIfNeeded()
             }
         }
         Task { @MainActor [weak self] in
             if let self {
                 _ = await self.flushPendingSessions(baseURL: baseURL)
-            }
-            if taskId != .invalid {
-                UIApplication.shared.endBackgroundTask(taskId)
-                taskId = .invalid
+                self.endBackgroundTaskIfNeeded()
             }
         }
     }
