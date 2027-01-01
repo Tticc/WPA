@@ -103,6 +103,13 @@ func checkNetwork() async throws {
     precondition(count == 12)
 }
 @MainActor func checkSessionHistory() throws {
+    precondition(AgentSystemPromptTemplate.builtInNonCustomTemplates.map(\.id) == [
+        AgentSystemPromptTemplate.emptyId,
+        AgentSystemPromptTemplate.conciseId,
+        AgentSystemPromptTemplate.generalId,
+        AgentSystemPromptTemplate.translatorId,
+        AgentSystemPromptTemplate.coderId
+    ])
     let fm = FileManager.default
     let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? fm.removeItem(at: root) }

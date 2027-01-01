@@ -65,13 +65,6 @@ struct AgentSystemPromptTemplate: Identifiable, Equatable, Sendable {
 
     static let builtInNonCustomTemplates: [AgentSystemPromptTemplate] = [
         AgentSystemPromptTemplate(
-            id: generalId,
-            name: "通用助手",
-            subtitle: "均衡、直接、按意愿行事",
-            prompt: AgentConfig.defaultSystemPrompt,
-            includeRuntimeDateContext: true
-        ),
-        AgentSystemPromptTemplate(
             id: emptyId,
             name: "空白（无提示词）",
             subtitle: "不发送系统提示词，保留模型原生输出",
@@ -85,6 +78,13 @@ struct AgentSystemPromptTemplate: Identifiable, Equatable, Sendable {
             prompt: """
             请直接给出最核心的答案或结论，不寒暄、不铺垫、不展开多余解释；除非我主动追问，否则尽量用最短的篇幅说清重点，完全按照我的意图行事。
             """,
+            includeRuntimeDateContext: true
+        ),
+        AgentSystemPromptTemplate(
+            id: generalId,
+            name: "通用助手",
+            subtitle: "均衡、直接、按意愿行事",
+            prompt: AgentConfig.defaultSystemPrompt,
             includeRuntimeDateContext: true
         ),
         AgentSystemPromptTemplate(
