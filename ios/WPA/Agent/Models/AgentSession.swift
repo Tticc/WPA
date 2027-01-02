@@ -86,10 +86,10 @@ struct AgentSession: Identifiable, Codable, Equatable, Sendable {
         updatedAt: TimeInterval = Date().timeIntervalSince1970,
         messages: [AgentMessage] = [],
         compactedSummary: String? = nil,
-        systemPromptId: String = AgentSystemPromptTemplate.generalId,
-        systemPromptName: String = "通用助手",
-        systemPromptText: String = AgentConfig.defaultSystemPrompt,
-        includeRuntimeContext: Bool = true,
+        systemPromptId: String = AgentSystemPromptTemplate.emptyId,
+        systemPromptName: String = "空白（无提示词）",
+        systemPromptText: String = "",
+        includeRuntimeContext: Bool = false,
         titleSource: AgentSessionTitleSource? = nil
     ) {
         self.id = id

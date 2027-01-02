@@ -110,6 +110,18 @@ func checkNetwork() async throws {
         AgentSystemPromptTemplate.translatorId,
         AgentSystemPromptTemplate.coderId
     ])
+    precondition(AgentConfig().defaultPromptTemplateId == AgentSystemPromptTemplate.emptyId)
+    let legacyConfig = try JSONDecoder().decode(AgentConfig.self, from: Data("{}".utf8))
+    precondition(legacyConfig.defaultPromptTemplateId == AgentSystemPromptTemplate.emptyId)
+    let defaultSession = AgentSession()
+    precondition(defaultSession.systemPromptId == AgentSystemPromptTemplate.emptyId
+        && defaultSession.systemPromptName == "空白（无提示词）"
+        && defaultSession.systemPromptText.isEmpty
+        && !defaultSession.includeRuntimeContext)
+    let legacySession = try JSONDecoder().decode(AgentSession.self, from: Data("{}".utf8))
+    precondition(legacySession.systemPromptId == AgentSystemPromptTemplate.generalId
+        && legacySession.systemPromptName == "通用助手"
+        && legacySession.includeRuntimeContext)
     let fm = FileManager.default
     let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? fm.removeItem(at: root) }
